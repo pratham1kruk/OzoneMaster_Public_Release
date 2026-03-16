@@ -413,26 +413,34 @@ class MainWindow(QMainWindow):
             from src.ui.tool_installer import request_tool
             self._log.warn(f"Required tool missing: {tool_name} — requesting install permission")
             installed = request_tool(tool_name, parent=self)
+
+            # Refresh mode UI — mode may have changed during tool install flow
+            from src.security.admin import PrivilegeState
+            self._mode = PrivilegeState.mode()
+            self._apply_mode_ui()
+
             if not installed:
                 self._log.warn(
-                    f"Tool '{tool_name}' not installed — optimization of affected disks will be skipped"
+                    f"Tool '{tool_name}' not installed or Main mode not restored — "
+                    "optimization of affected disks will be skipped"
                 )
-                # Filter out disks that need this tool
-                from src.utils.validator import extension_tier
-                affected_exts = {
-                    "qemu-img":            {".vmdk", ".vdi", ".qcow2", ".vhd", ".vhdx"},
-                    "VBoxManage":          {".vdi"},
-                    "vmware-vdiskmanager": {".vmdk"},
-                }
-                skip_exts = affected_exts.get(tool_name, set())
+                # Filter out disks that need this tool and have no fallback
                 paths = [
                     p for p in paths
-                    if Path(p).suffix.lower() not in skip_exts
-                       or (tool_name == "qemu-img" and self._has_fallback(p))
+                    if Path(p).suffix.lower() not in {".vmdk", ".vdi", ".qcow2"}
+                       or self._has_fallback(p)
                 ]
                 if not paths:
                     self._log.warn("No disks left to optimize after tool check — aborting")
                     return
+
+            # If mode is now Update mode (user declined to restore), stop
+            if self._mode != "main":
+                self._log.warn(
+                    "Still in Update mode — optimization requires Main mode. "
+                    "Switch to Main mode via Settings → Switch mode, then retry."
+                )
+                return
 
         names = [p.replace("\\", "/").split("/")[-1] for p in paths]
         dlg = OptimizeWarningDialog(names, parent=self)

@@ -466,18 +466,100 @@ class ToolInstallDialog(QDialog):
         if not info or not info.install_cmds:
             return
 
+        # ── Step 1: Warn about internet requirement and mode switch ──
+        from PySide6.QtWidgets import QMessageBox
+        from src.security.admin import PrivilegeState
+        from src.security.network import is_connected
+
+        currently_main = PrivilegeState.mode() == "main"
+        already_online = is_connected()
+
+        if currently_main and not already_online:
+            # App is in Main mode with internet disabled — must switch to Update mode
+            reply = QMessageBox.question(
+                self,
+                "Internet required for installation",
+                f"Installing {info.display_name} requires internet access.\n\n"
+                "OzoneMaster is currently in Main mode with internet disabled.\n\n"
+                "To install the tool:\n"
+                "  1. Internet will be re-enabled (Update mode)\n"
+                "  2. Tool will be downloaded and installed\n"
+                "  3. You will be prompted to switch back to Main mode\n"
+                "  4. Optimization will continue\n\n"
+                "Switch to Update mode and install?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes,
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                self._status_lbl.setText("Installation cancelled by user.")
+                return
+
+            # Switch to Update mode — enables internet, revokes admin flag
+            self._switch_to_update_mode()
+
+        elif currently_main and already_online:
+            # Already online (unusual in main mode), just confirm install
+            reply = QMessageBox.question(
+                self,
+                f"Install {info.display_name}?",
+                f"OzoneMaster will run:\n\n  {info.install_label}\n\n"
+                "Do you want to proceed?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes,
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                return
+        else:
+            # Already in Update mode with internet — just confirm
+            reply = QMessageBox.question(
+                self,
+                f"Install {info.display_name}?",
+                f"The following command will be run:\n\n  {info.install_label}\n\n"
+                "Do you want to proceed?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes,
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                return
+
+        # ── Step 2: Run the install ──────────────────────────
+        self._was_main_mode = currently_main
         self._btn_install.setEnabled(False)
         self._btn_install.setText("Installing…")
         self._btn_cancel.setEnabled(False)
         self._log_area.setVisible(True)
         self._progress.setVisible(True)
-        self._status_lbl.setText("Installing — please wait…")
+        self._status_lbl.setText("Downloading and installing — please wait…")
         self._status_lbl.setStyleSheet("font-size:11px;color:#7ab4f8;")
 
         self._worker = InstallWorker(info.install_cmds)
         self._worker.signals.output.connect(self._on_output)
         self._worker.signals.finished.connect(self._on_finished)
         self._worker.start()
+
+    def _switch_to_update_mode(self):
+        """Disable internet-block, enable internet for download."""
+        from src.ui.dialogs import _enable_internet_os
+        from src.security.admin import apply_mode, PrivilegeState
+
+        OzoneLogger.get().warn("Switching to Update mode for tool installation…")
+        apply_mode("update")   # revokes admin flag, sets internet_allowed = True
+
+        # Actually re-enable network adapters
+        ok, msg = _enable_internet_os()
+        if ok:
+            OzoneLogger.get().ok("Internet enabled for tool installation")
+        else:
+            OzoneLogger.get().warn(
+                f"Could not auto-enable internet: {msg}\n"
+                "Please enable Wi-Fi or Ethernet manually before the download starts."
+            )
+
+        # Update status bar via signal if possible
+        self._status_lbl.setText(
+            "Update mode active — internet enabled — starting download…"
+        )
+        self._status_lbl.setStyleSheet("font-size:11px;color:#E59F00;")
 
     def _on_output(self, line: str):
         self._log_area.appendPlainText(line)
@@ -491,13 +573,18 @@ class ToolInstallDialog(QDialog):
 
         if success:
             self._install_ok = True
-            self._status_lbl.setText(f"✓ {message}")
-            self._status_lbl.setStyleSheet("font-size:11px;color:#1D9E75;")
-            self._btn_install.setText("✓ Installed — click to close")
-            self._btn_install.setEnabled(True)
-            self._btn_install.clicked.disconnect()
-            self._btn_install.clicked.connect(self.accept)
             OzoneLogger.get().ok(f"Tool installed: {self._tool_name}")
+
+            # ── Step 3: If we switched modes, prompt to switch back ──
+            if getattr(self, "_was_main_mode", False):
+                self._prompt_return_to_main()
+            else:
+                self._status_lbl.setText(f"✓ {message}")
+                self._status_lbl.setStyleSheet("font-size:11px;color:#1D9E75;")
+                self._btn_install.setText("✓ Installed — click to close")
+                self._btn_install.setEnabled(True)
+                self._btn_install.clicked.disconnect()
+                self._btn_install.clicked.connect(self.accept)
         else:
             self._install_ok = False
             self._status_lbl.setText(f"✗ {message}")
@@ -506,8 +593,76 @@ class ToolInstallDialog(QDialog):
             self._btn_install.setEnabled(True)
             OzoneLogger.get().error(f"Tool install failed: {message}")
 
+    def _prompt_return_to_main(self):
+        """After successful install, ask user to switch back to Main mode."""
+        from PySide6.QtWidgets import QMessageBox
+
+        self._status_lbl.setText("✓ Installation complete")
+        self._status_lbl.setStyleSheet("font-size:11px;color:#1D9E75;")
+        self._btn_install.setVisible(False)
+
+        reply = QMessageBox.question(
+            self,
+            "Installation complete — switch back to Main mode?",
+            f"✓ {self._tool_name} was installed successfully.\n\n"
+            "Internet is currently enabled (Update mode).\n\n"
+            "To continue optimization, you need to switch back to Main mode:\n"
+            "  • Internet will be disabled\n"
+            "  • Admin privileges will be re-activated\n"
+            "  • Optimization will continue automatically\n\n"
+            "Switch to Main mode now?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+
+        if reply == QMessageBox.StandardButton.Yes:
+            self._switch_back_to_main()
+        else:
+            OzoneLogger.get().warn(
+                "User chose to stay in Update mode — optimization paused. "
+                "Switch to Main mode manually via Settings → Switch mode."
+            )
+            self._status_lbl.setText(
+                "Still in Update mode — switch to Main mode to continue optimization."
+            )
+            self._status_lbl.setStyleSheet("font-size:11px;color:#E59F00;")
+            self.accept()   # close installer dialog, tool is installed
+
+    def _switch_back_to_main(self):
+        """Disable internet + re-establish Main mode security."""
+        from src.ui.dialogs import ModeDialog
+        from src.core.logger import OzoneLogger
+
+        log = OzoneLogger.get()
+        log.info("Switching back to Main mode after tool installation…")
+
+        # Show the full ModeDialog — user must confirm internet is off + admin active
+        # This re-uses the existing mode confirmation flow (real OS checks)
+        dlg = ModeDialog(parent=self)
+        dlg._tabs.setCurrentIndex(0)   # pre-select Main mode tab
+        result = dlg.exec()
+
+        if result == ModeDialog.DialogCode.Accepted and dlg.selected_mode() == "main":
+            log.ok("Main mode restored — optimization can continue")
+            self._status_lbl.setText("✓ Main mode restored — optimization will continue")
+            self._status_lbl.setStyleSheet("font-size:11px;color:#1D9E75;")
+            self._mode_restored = True
+        else:
+            log.warn("Main mode not restored — optimization will be skipped")
+            self._status_lbl.setText(
+                "Main mode not confirmed — optimization skipped for safety."
+            )
+            self._status_lbl.setStyleSheet("font-size:11px;color:#E59F00;")
+            self._mode_restored = False
+
+        self.accept()
+
     def was_installed(self) -> bool:
         return self._install_ok
+
+    def mode_restored(self) -> bool:
+        """True if Main mode was successfully re-established after install."""
+        return getattr(self, "_mode_restored", not getattr(self, "_was_main_mode", False))
 
     # Prevent Escape from dismissing during install
     def reject(self):
@@ -517,26 +672,40 @@ class ToolInstallDialog(QDialog):
 
 
 # ─────────────────────────────────────────────
-# Convenience function — show dialog and return
-# whether the tool is now available after it
+# Convenience function
 # ─────────────────────────────────────────────
 
 def request_tool(tool_name: str, parent=None) -> bool:
     """
-    Show the install permission dialog for tool_name.
-    Returns True if the tool is available (either was installed or already present).
-    Returns False if user cancelled or install failed.
+    Full flow:
+      1. Check if tool already present — return True immediately if so
+      2. Show permission dialog
+      3. If user approves: switch to Update mode → install → prompt Main mode restore
+      4. Return True only if tool is installed AND (Main mode restored OR was never changed)
+
+    Returns False if user cancelled, install failed, or mode not restored.
+    Returning False causes the calling operation to skip the affected disk.
     """
     from src.core.optimizer import _find_tool
 
-    # Check again — might have been installed by a previous call in this session
+    # Already installed — nothing to do
     if _find_tool(tool_name):
         return True
 
     dlg = ToolInstallDialog(tool_name, parent=parent)
     dlg.exec()
 
-    if dlg.was_installed():
-        # Verify it's actually findable now
-        return bool(_find_tool(tool_name))
-    return False
+    if not dlg.was_installed():
+        return False   # user cancelled or install failed
+
+    # Tool installed — but only resume optimization if we're back in Main mode
+    # (or we never left it, e.g. Update mode was already active)
+    if not dlg.mode_restored():
+        OzoneLogger.get().warn(
+            f"{tool_name} installed but Main mode not restored — "
+            "optimization will not continue until Main mode is active"
+        )
+        return False
+
+    # Final check — tool must actually be findable now
+    return bool(_find_tool(tool_name))

@@ -1,0 +1,8 @@
+.vbc
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+vwin/
+vwsl/
+.vbcignore
