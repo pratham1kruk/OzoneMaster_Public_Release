@@ -1,0 +1,21 @@
+# .vbcignore — patterns VBC will NOT track
+node_modules/
+.git/
+dist/
+build/
+out/
+__pycache__/
+.next/
+.nuxt/
+*.log
+*.pyc
+*.min.js
+*.min.css
+*.map
+package-lock.json
+yarn.lock
+pnpm-lock.yaml
+vwin/
+vwsl/
+.vwin/
+.vwsl/

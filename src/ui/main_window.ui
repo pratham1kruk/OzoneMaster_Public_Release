@@ -1,0 +1,392 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>MainWindow</class>
+ <widget class="QMainWindow" name="MainWindow">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>1100</width>
+    <height>700</height>
+   </rect>
+  </property>
+  <property name="minimumSize">
+   <size>
+    <width>900</width>
+    <height>620</height>
+   </size>
+  </property>
+  <property name="windowTitle">
+   <string>OzoneMaster — Optimization Zone Master</string>
+  </property>
+
+  <!-- ═══════════════════════════════════════
+       Central widget — QSplitter
+       Left:  BrowserPanel (file tree)
+       Right: QueuePanel   (optimization queue)
+  ════════════════════════════════════════════ -->
+  <widget class="QWidget" name="centralwidget">
+   <layout class="QHBoxLayout" name="centralLayout">
+    <property name="spacing"><number>0</number></property>
+    <property name="contentsMargins">
+     <rect><x>0</x><y>0</y><width>0</width><height>0</height></rect>
+    </property>
+    <item>
+     <widget class="QSplitter" name="mainSplitter">
+      <property name="orientation">
+       <enum>Qt::Horizontal</enum>
+      </property>
+
+      <!-- ── Left: file browser ── -->
+      <widget class="QWidget" name="browserContainer">
+       <property name="minimumWidth"><number>280</number></property>
+       <layout class="QVBoxLayout" name="browserLayout">
+        <property name="spacing"><number>0</number></property>
+        <property name="contentsMargins">
+         <rect><x>0</x><y>0</y><width>0</width><height>0</height></rect>
+        </property>
+
+        <!-- Browser header -->
+        <item>
+         <widget class="QWidget" name="browserHeader">
+          <property name="maximumHeight"><number>30</number></property>
+          <layout class="QHBoxLayout" name="browserHeaderLayout">
+           <property name="contentsMargins">
+            <rect><x>10</x><y>4</y><width>10</width><height>4</height></rect>
+           </property>
+           <item>
+            <widget class="QLabel" name="lblBrowserTitle">
+             <property name="text"><string>File explorer</string></property>
+            </widget>
+           </item>
+           <item>
+            <spacer><property name="orientation"><enum>Qt::Horizontal</enum></property></spacer>
+           </item>
+           <item>
+            <widget class="QPushButton" name="btnBrowse">
+             <property name="text"><string>Browse…</string></property>
+             <property name="flat"><bool>true</bool></property>
+            </widget>
+           </item>
+          </layout>
+         </widget>
+        </item>
+
+        <!-- Path bar -->
+        <item>
+         <widget class="QLabel" name="lblBrowserPath">
+          <property name="text"><string>  ~/VMs</string></property>
+         </widget>
+        </item>
+
+        <!-- Tree widget -->
+        <item>
+         <widget class="QTreeWidget" name="treeFiles">
+          <property name="dragDropMode">
+           <enum>QAbstractItemView::DragOnly</enum>
+          </property>
+          <property name="selectionMode">
+           <enum>QAbstractItemView::SingleSelection</enum>
+          </property>
+          <property name="headerHidden"><bool>true</bool></property>
+          <property name="columnCount"><number>1</number></property>
+          <column><property name="text"><string>Name</string></property></column>
+         </widget>
+        </item>
+
+        <!-- Drop zone -->
+        <item>
+         <widget class="QLabel" name="lblDropZone">
+          <property name="text"><string>⬇  Drop .vhd / .vhdx / .vmdk here</string></property>
+          <property name="alignment">
+           <set>Qt::AlignHCenter|Qt::AlignVCenter</set>
+          </property>
+          <property name="minimumHeight"><number>48</number></property>
+          <property name="acceptDrops"><bool>true</bool></property>
+         </widget>
+        </item>
+
+        <!-- Add disk button -->
+        <item>
+         <widget class="QPushButton" name="btnAddDisk">
+          <property name="text"><string>＋  Add selected disk to queue</string></property>
+          <property name="enabled"><bool>false</bool></property>
+         </widget>
+        </item>
+
+       </layout>
+      </widget>
+      <!-- End left panel -->
+
+      <!-- ── Right: queue panel ── -->
+      <widget class="QWidget" name="queueContainer">
+       <layout class="QVBoxLayout" name="queueLayout">
+        <property name="spacing"><number>0</number></property>
+        <property name="contentsMargins">
+         <rect><x>0</x><y>0</y><width>0</width><height>0</height></rect>
+        </property>
+
+        <!-- Queue header -->
+        <item>
+         <widget class="QWidget" name="queueHeader">
+          <property name="maximumHeight"><number>30</number></property>
+          <layout class="QHBoxLayout" name="queueHeaderLayout">
+           <property name="contentsMargins">
+            <rect><x>10</x><y>4</y><width>10</width><height>4</height></rect>
+           </property>
+           <item>
+            <widget class="QLabel" name="lblQueueTitle">
+             <property name="text"><string>Optimization queue</string></property>
+            </widget>
+           </item>
+           <item>
+            <spacer><property name="orientation"><enum>Qt::Horizontal</enum></property></spacer>
+           </item>
+           <item>
+            <widget class="QPushButton" name="btnClearDone">
+             <property name="text"><string>Clear done</string></property>
+             <property name="flat"><bool>true</bool></property>
+            </widget>
+           </item>
+          </layout>
+         </widget>
+        </item>
+
+        <!-- Queue table -->
+        <item>
+         <widget class="QTableWidget" name="tableQueue">
+          <property name="selectionBehavior">
+           <enum>QAbstractItemView::SelectRows</enum>
+          </property>
+          <property name="editTriggers">
+           <set>QAbstractItemView::NoEditTriggers</set>
+          </property>
+          <property name="showGrid"><bool>false</bool></property>
+          <property name="columnCount"><number>6</number></property>
+          <column><property name="text"><string></string></property></column>
+          <column><property name="text"><string>Name / Path</string></property></column>
+          <column><property name="text"><string>Type</string></property></column>
+          <column><property name="text"><string>Current</string></property></column>
+          <column><property name="text"><string>Reclaimable</string></property></column>
+          <column><property name="text"><string>Status</string></property></column>
+          <attribute name="verticalHeaderVisible"><bool>false</bool></attribute>
+         </widget>
+        </item>
+
+        <!-- Recover disk placeholder -->
+        <item>
+         <widget class="QLabel" name="lblRecoverPlaceholder">
+          <property name="text"><string>⎋  Recover disk — available in a future update (v2.0)</string></property>
+          <property name="maximumHeight"><number>32</number></property>
+         </widget>
+        </item>
+
+        <!-- Progress bar area -->
+        <item>
+         <widget class="QWidget" name="progressArea">
+          <property name="maximumHeight"><number>50</number></property>
+          <layout class="QVBoxLayout" name="progressLayout">
+           <property name="contentsMargins">
+            <rect><x>10</x><y>6</y><width>10</width><height>6</height></rect>
+           </property>
+           <property name="spacing"><number>4</number></property>
+           <item>
+            <layout class="QHBoxLayout" name="progressLabelRow">
+             <item>
+              <widget class="QLabel" name="lblProgressText">
+               <property name="text"><string>Idle</string></property>
+              </widget>
+             </item>
+             <item>
+              <spacer><property name="orientation"><enum>Qt::Horizontal</enum></property></spacer>
+             </item>
+             <item>
+              <widget class="QLabel" name="lblProgressPct">
+               <property name="text"><string>0%</string></property>
+              </widget>
+             </item>
+            </layout>
+           </item>
+           <item>
+            <widget class="QProgressBar" name="progressBar">
+             <property name="value"><number>0</number></property>
+             <property name="textVisible"><bool>false</bool></property>
+             <property name="maximumHeight"><number>6</number></property>
+            </widget>
+           </item>
+          </layout>
+         </widget>
+        </item>
+
+        <!-- Log area -->
+        <item>
+         <widget class="QPlainTextEdit" name="logArea">
+          <property name="readOnly"><bool>true</bool></property>
+          <property name="maximumHeight"><number>70</number></property>
+         </widget>
+        </item>
+
+       </layout>
+      </widget>
+      <!-- End right panel -->
+
+     </widget>
+     <!-- End splitter -->
+    </item>
+   </layout>
+  </widget>
+  <!-- End centralwidget -->
+
+  <!-- ═══════════════════════════════════════
+       Menu bar
+  ════════════════════════════════════════════ -->
+  <widget class="QMenuBar" name="menubar">
+   <property name="geometry">
+    <rect><x>0</x><y>0</y><width>1100</width><height>24</height></rect>
+   </property>
+   <widget class="QMenu" name="menuProfile">
+    <property name="title"><string>Profile</string></property>
+    <addaction name="actionLoginLogout"/>
+    <addaction name="actionOptHistory"/>
+    <addaction name="separator"/>
+    <addaction name="actionCheckUpdates"/>
+   </widget>
+   <widget class="QMenu" name="menuCheckup">
+    <property name="title"><string>Checkup</string></property>
+    <addaction name="actionDiskHealth"/>
+    <addaction name="actionMfaCheck"/>
+   </widget>
+   <widget class="QMenu" name="menuAbout">
+    <property name="title"><string>About</string></property>
+    <addaction name="actionVersion"/>
+    <addaction name="actionGuide"/>
+    <addaction name="actionSupport"/>
+   </widget>
+   <widget class="QMenu" name="menuTriggers">
+    <property name="title"><string>Triggers</string></property>
+    <addaction name="actionSchedule"/>
+    <addaction name="actionReminders"/>
+   </widget>
+   <widget class="QMenu" name="menuSettings">
+    <property name="title"><string>Settings</string></property>
+    <addaction name="actionPreferences"/>
+    <addaction name="actionSwitchMode"/>
+    <addaction name="separator"/>
+    <addaction name="actionUpgrade"/>
+   </widget>
+   <addaction name="menuProfile"/>
+   <addaction name="menuCheckup"/>
+   <addaction name="menuAbout"/>
+   <addaction name="menuTriggers"/>
+   <addaction name="menuSettings"/>
+  </widget>
+
+  <!-- ═══════════════════════════════════════
+       Toolbar
+  ════════════════════════════════════════════ -->
+  <widget class="QToolBar" name="toolBar">
+   <property name="windowTitle"><string>Main toolbar</string></property>
+   <attribute name="toolBarArea"><enum>TopToolBarArea</enum></attribute>
+   <attribute name="toolBarBreak"><bool>false</bool></attribute>
+   <addaction name="actionAddDisk"/>
+   <addaction name="separator"/>
+   <addaction name="actionScan"/>
+   <addaction name="actionStopScan"/>
+   <addaction name="separator"/>
+   <addaction name="actionOptimize"/>
+   <addaction name="separator"/>
+   <addaction name="actionRecoverDisk"/>
+  </widget>
+
+  <!-- ═══════════════════════════════════════
+       Status bar
+  ════════════════════════════════════════════ -->
+  <widget class="QStatusBar" name="statusbar"/>
+
+  <!-- ═══════════════════════════════════════
+       Actions
+  ════════════════════════════════════════════ -->
+  <action name="actionLoginLogout">
+   <property name="text"><string>Login / Logout</string></property>
+  </action>
+  <action name="actionOptHistory">
+   <property name="text"><string>Optimization history</string></property>
+  </action>
+  <action name="actionCheckUpdates">
+   <property name="text"><string>Check for updates</string></property>
+  </action>
+  <action name="actionDiskHealth">
+   <property name="text"><string>Disk health check</string></property>
+  </action>
+  <action name="actionMfaCheck">
+   <property name="text"><string>MFA &amp; admin security check</string></property>
+  </action>
+  <action name="actionVersion">
+   <property name="text"><string>Version 1.0.0</string></property>
+   <property name="enabled"><bool>false</bool></property>
+  </action>
+  <action name="actionGuide">
+   <property name="text"><string>Guide</string></property>
+  </action>
+  <action name="actionSupport">
+   <property name="text"><string>Support</string></property>
+  </action>
+  <action name="actionSchedule">
+   <property name="text"><string>Scheduled scans &amp; optimization</string></property>
+  </action>
+  <action name="actionReminders">
+   <property name="text"><string>Schedule reminders</string></property>
+  </action>
+  <action name="actionPreferences">
+   <property name="text"><string>Preferences</string></property>
+  </action>
+  <action name="actionSwitchMode">
+   <property name="text"><string>Switch mode (Main / Update)</string></property>
+  </action>
+  <action name="actionUpgrade">
+   <property name="text"><string>Upgrade to Pro →</string></property>
+  </action>
+  <action name="actionAddDisk">
+   <property name="text"><string>＋  Add disk</string></property>
+   <property name="toolTip"><string>Add selected or browsed disk to queue</string></property>
+  </action>
+  <action name="actionScan">
+   <property name="text"><string>⬤  Scan</string></property>
+   <property name="toolTip"><string>Scan queued disks for reclaimable space</string></property>
+  </action>
+  <action name="actionStopScan">
+   <property name="text"><string>■  Stop scan</string></property>
+   <property name="enabled"><bool>false</bool></property>
+  </action>
+  <action name="actionOptimize">
+   <property name="text"><string>⚡  Optimize</string></property>
+   <property name="toolTip"><string>Optimize checked disks (cannot be stopped once started)</string></property>
+  </action>
+  <action name="actionRecoverDisk">
+   <property name="text"><string>⎋  Recover disk  [v2]</string></property>
+   <property name="enabled"><bool>false</bool></property>
+   <property name="toolTip"><string>Recover corrupted virtual disks — coming in v2.0</string></property>
+  </action>
+
+ </widget>
+
+ <!-- ═══════════════════════════════════════
+      uic options — tells pyside6-uic where
+      to find custom widget classes
+ ════════════════════════════════════════════ -->
+ <customwidgets>
+  <customwidget>
+   <class>BrowserPanel</class>
+   <extends>QWidget</extends>
+   <header>src/ui/browser_panel.h</header>
+  </customwidget>
+  <customwidget>
+   <class>QueuePanel</class>
+   <extends>QWidget</extends>
+   <header>src/ui/queue_panel.h</header>
+  </customwidget>
+ </customwidgets>
+
+ <resources/>
+ <connections/>
+</ui>
