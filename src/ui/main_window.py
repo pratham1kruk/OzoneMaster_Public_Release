@@ -2,7 +2,8 @@
 
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QSplitter, QToolBar, QStatusBar,
-    QLabel, QMenuBar, QMenu, QMessageBox,
+    QLabel, QMenuBar, QMenu, QMessageBox, QDialog, QVBoxLayout,
+    QHBoxLayout, QPushButton, QScrollArea, QFrame,
 )
 from PySide6.QtCore import Qt, QSize, QThread
 from PySide6.QtGui import QAction
@@ -28,6 +29,282 @@ from src.utils.platform import is_windows, is_linux, is_admin
 APP_VERSION = "1.0.0"
 
 
+# ─────────────────────────────────────────────────────────
+# About sub-dialogs
+# ─────────────────────────────────────────────────────────
+
+class VersionDialog(QDialog):
+    """Shows what this version of OzoneMaster offers."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"OzoneMaster v{APP_VERSION} — What's in this version")
+        self.setMinimumWidth(480)
+        self.setModal(True)
+
+        layout = QVBoxLayout(self)
+        layout.setSpacing(12)
+        layout.setContentsMargins(24, 20, 24, 20)
+
+        title = QLabel(f"OzoneMaster v{APP_VERSION}")
+        title.setStyleSheet("font-size:16px;font-weight:700;color:#e2e2e0;")
+        layout.addWidget(title)
+
+        subtitle = QLabel("Optimization Zone Master — Initial Release")
+        subtitle.setStyleSheet("font-size:11px;color:#888884;margin-bottom:8px;")
+        layout.addWidget(subtitle)
+
+        sep = QFrame()
+        sep.setFrameShape(QFrame.Shape.HLine)
+        sep.setStyleSheet("color:#2a2a30;")
+        layout.addWidget(sep)
+
+        features = [
+            ("🗂  Virtual disk support",
+             "Optimize .vhd and .vhdx files (Free), plus .vmdk, .vdi, and .qcow2 (Pro)."),
+            ("🐧  WSL & Docker",
+             "Detect and reclaim wasted space in WSL2 ext4.vhdx and Docker data-root disks."),
+            ("🛡  Security-first design",
+             "Two-factor MFA login (TOTP), admin/sudo elevation, internet lock in Main mode."),
+            ("⚙  Dual-mode operation",
+             "Main mode disables internet and enforces admin for safe optimization. "
+             "Update mode re-enables internet for tool installs without compromising your disks."),
+            ("📊  Optimization queue",
+             "Add multiple disks, scan for reclaimable space, then optimize in one pass."),
+            ("📋  History & logging",
+             "Every optimization session is recorded with before/after sizes and timestamps."),
+            ("🔍  Disk health check",
+             "Validates file headers and integrity before any operation to prevent corruption."),
+            ("⏰  Scheduled scans  [v2 preview]",
+             "Schedule reminders and automated scans — full automation coming in v2."),
+        ]
+
+        for icon_title, desc in features:
+            row = QVBoxLayout()
+            row.setSpacing(2)
+            t = QLabel(icon_title)
+            t.setStyleSheet("font-size:12px;font-weight:600;color:#c8c8c4;")
+            d = QLabel(desc)
+            d.setWordWrap(True)
+            d.setStyleSheet("font-size:11px;color:#888884;")
+            row.addWidget(t)
+            row.addWidget(d)
+            wrapper = QWidget()
+            wrapper.setLayout(row)
+            layout.addWidget(wrapper)
+
+        layout.addSpacing(4)
+        btn = QPushButton("Close")
+        btn.setProperty("role", "primary")
+        btn.setFixedWidth(100)
+        btn.clicked.connect(self.accept)
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        btn_row.addWidget(btn)
+        layout.addLayout(btn_row)
+
+
+class GuideDialog(QDialog):
+    """Floating user guide window with a close button."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("OzoneMaster — User Guide")
+        self.setMinimumSize(540, 560)
+        self.setModal(False)   # non-modal so user can keep it open alongside the app
+
+        root = QVBoxLayout(self)
+        root.setSpacing(0)
+        root.setContentsMargins(0, 0, 0, 0)
+
+        # ── Header ──
+        header = QWidget()
+        header.setStyleSheet("background:#111114;border-bottom:1px solid #2a2a30;")
+        h_layout = QHBoxLayout(header)
+        h_layout.setContentsMargins(20, 12, 16, 12)
+        title_lbl = QLabel("User Guide")
+        title_lbl.setStyleSheet("font-size:14px;font-weight:700;color:#e2e2e0;")
+        h_layout.addWidget(title_lbl)
+        h_layout.addStretch()
+        close_btn = QPushButton("✕  Close")
+        close_btn.setFixedHeight(28)
+        close_btn.setStyleSheet(
+            "QPushButton{background:#2a2a34;color:#c8c8c4;border:1px solid #3e3e4a;"
+            "border-radius:4px;padding:0 12px;font-size:11px;}"
+            "QPushButton:hover{background:#3a3a46;color:#e2e2e0;}"
+        )
+        close_btn.clicked.connect(self.close)
+        h_layout.addWidget(close_btn)
+        root.addWidget(header)
+
+        # ── Scrollable content ──
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setStyleSheet("QScrollArea{border:none;background:#1a1a1e;}")
+
+        content = QWidget()
+        content.setStyleSheet("background:#1a1a1e;")
+        c_layout = QVBoxLayout(content)
+        c_layout.setSpacing(16)
+        c_layout.setContentsMargins(24, 20, 24, 24)
+
+        sections = [
+            ("1 — Getting started",
+             "Launch OzoneMaster with administrator (Windows) or sudo (Linux) privileges. "
+             "On first run you will be asked to create a username, password, and set up "
+             "TOTP two-factor authentication using any authenticator app (Google Authenticator, "
+             "Authy, etc.). Keep your recovery key in a safe place."),
+
+            ("2 — Choosing a mode",
+             "After login you must select a mode:\n\n"
+             "• Main mode — internet is disabled and admin is active. Use this for all "
+             "scanning and optimization tasks. This is the safe, locked-down state.\n\n"
+             "• Update mode — internet is re-enabled and admin is revoked. Use this only "
+             "when you need to install missing tools (e.g. qemu-img) or check for app updates. "
+             "Optimization is blocked in this mode."),
+
+            ("3 — Adding disks to the queue",
+             "Use the file browser on the left to navigate to your virtual disk files "
+             "(.vhd, .vhdx, or Pro: .vmdk, .vdi, .qcow2). Double-click or use the "
+             "＋ Add disk toolbar button to add them to the optimization queue. "
+             "You can also drag-and-drop disk files directly onto the application window."),
+
+            ("4 — Scanning",
+             "Click ⬤ Scan to analyse every disk in the queue. OzoneMaster will report "
+             "how much reclaimable space each disk has. WSL and Docker virtual disks are "
+             "detected automatically — you do not need to locate the .vhdx files manually."),
+
+            ("5 — Optimizing",
+             "Select the disks you want to optimize (or check all) and click ⚡ Optimize. "
+             "A confirmation dialog will list what will happen. Do not close the application "
+             "during optimization — interrupting the process may corrupt disk files. "
+             "Results (before/after size) are saved to the history log automatically."),
+
+            ("6 — Disk health check",
+             "Use Checkup → Disk health check to validate file headers and detect corruption "
+             "before running optimization. This is recommended for disks that have not been "
+             "accessed recently or that were involved in a previous interrupted operation."),
+
+            ("7 — Pro formats",
+             "The free tier supports .vhd, .vhdx, WSL, and Docker disks. "
+             "Pro unlocks .vmdk (VMware), .vdi (VirtualBox), and .qcow2 (QEMU/KVM). "
+             "Go to Settings → Preferences to toggle Pro mode (for development/testing)."),
+
+            ("8 — Missing tools",
+             "Some operations require external tools such as qemu-img (Linux) or diskpart "
+             "(Windows — built-in). If a required tool is missing, OzoneMaster will ask "
+             "permission to switch to Update mode, download and install the tool, then "
+             "prompt you to return to Main mode before resuming."),
+
+            ("9 — Security & MFA",
+             "Your password is stored as a salted hash. Your TOTP secret is encrypted at "
+             "rest. If you lose access to your authenticator app, use the recovery key "
+             "generated during setup. Use Checkup → MFA & admin security check to verify "
+             "your current security posture at any time."),
+        ]
+
+        for heading, body in sections:
+            h = QLabel(heading)
+            h.setStyleSheet("font-size:12px;font-weight:700;color:#7ab4f8;")
+            b = QLabel(body)
+            b.setWordWrap(True)
+            b.setStyleSheet("font-size:11px;color:#c0c0bc;line-height:1.5;")
+            b.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            c_layout.addWidget(h)
+            c_layout.addWidget(b)
+
+        c_layout.addStretch()
+        scroll.setWidget(content)
+        root.addWidget(scroll)
+
+
+class AboutDialog(QDialog):
+    """Developer / contact info dialog."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("About OzoneMaster")
+        self.setMinimumWidth(420)
+        self.setModal(True)
+
+        layout = QVBoxLayout(self)
+        layout.setSpacing(10)
+        layout.setContentsMargins(28, 24, 28, 20)
+
+        app_name = QLabel("OzoneMaster")
+        app_name.setStyleSheet("font-size:20px;font-weight:700;color:#e2e2e0;")
+        layout.addWidget(app_name)
+
+        ver_lbl = QLabel(f"Version {APP_VERSION}  •  Optimization Zone Master")
+        ver_lbl.setStyleSheet("font-size:11px;color:#888884;margin-bottom:6px;")
+        layout.addWidget(ver_lbl)
+
+        sep = QFrame()
+        sep.setFrameShape(QFrame.Shape.HLine)
+        sep.setStyleSheet("color:#2a2a30;")
+        layout.addWidget(sep)
+
+        desc = QLabel(
+            "OzoneMaster is a cross-platform virtual disk optimizer built for Windows and Linux. "
+            "It reclaims wasted space inside .vhd, .vhdx, WSL, Docker, and Pro virtual disk formats "
+            "without requiring manual command-line work.\n\n"
+            "Designed with a security-first approach — internet lockdown, MFA authentication, "
+            "and admin privilege management are built into the core workflow."
+        )
+        desc.setWordWrap(True)
+        desc.setStyleSheet("font-size:12px;color:#c0c0bc;line-height:1.6;")
+        layout.addWidget(desc)
+
+        layout.addSpacing(6)
+
+        sep2 = QFrame()
+        sep2.setFrameShape(QFrame.Shape.HLine)
+        sep2.setStyleSheet("color:#2a2a30;")
+        layout.addWidget(sep2)
+
+        dev_heading = QLabel("Developer")
+        dev_heading.setStyleSheet("font-size:11px;font-weight:700;color:#7ab4f8;margin-top:4px;")
+        layout.addWidget(dev_heading)
+
+        dev_name = QLabel("Pratham Kruk")
+        dev_name.setStyleSheet("font-size:12px;color:#e2e2e0;")
+        layout.addWidget(dev_name)
+
+        email_lbl = QLabel(
+            'Contact / Support: '
+            '<a href="mailto:prathamkruk41@gmail.com" style="color:#7ab4f8;">'
+            'prathamkruk41@gmail.com</a>'
+        )
+        email_lbl.setOpenExternalLinks(True)
+        email_lbl.setStyleSheet("font-size:12px;color:#c0c0bc;")
+        layout.addWidget(email_lbl)
+
+        layout.addSpacing(4)
+
+        repo_lbl = QLabel(
+            'GitHub: '
+            '<a href="https://github.com/pratham1kruk/ozonemaster" style="color:#7ab4f8;">'
+            'github.com/pratham1kruk/ozonemaster</a>'
+        )
+        repo_lbl.setOpenExternalLinks(True)
+        repo_lbl.setStyleSheet("font-size:12px;color:#c0c0bc;")
+        layout.addWidget(repo_lbl)
+
+        layout.addSpacing(12)
+        btn = QPushButton("Close")
+        btn.setProperty("role", "primary")
+        btn.setFixedWidth(100)
+        btn.clicked.connect(self.accept)
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        btn_row.addWidget(btn)
+        layout.addLayout(btn_row)
+
+
+# ─────────────────────────────────────────────────────────
+# Main window
+# ─────────────────────────────────────────────────────────
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -39,7 +316,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"OzoneMaster v{APP_VERSION}")
         self.setMinimumSize(920, 640)
         self.resize(1120, 720)
-        self.setAcceptDrops(True)   # accept drops anywhere on the main window
+        self.setAcceptDrops(True)
 
         self._build_menu()
         self._build_toolbar()
@@ -56,12 +333,10 @@ class MainWindow(QMainWindow):
             f"Elevated: {'yes' if is_elevated() else 'no'}"
         )
 
-        # ── Launch sequence ───────────────────────────────────
-        # Step 1: Login
+        # ── Launch sequence ──
         if not MFADialog.run_login(parent=self):
             import sys; sys.exit(0)
 
-        # Step 2: Mode selection (no default — must choose)
         self._prompt_mode()
 
     # ─────────────────────────────────────────────────────────
@@ -69,26 +344,17 @@ class MainWindow(QMainWindow):
     # ─────────────────────────────────────────────────────────
 
     def _prompt_mode(self):
-        """Show mode dialog. Apply saved default if set, otherwise always ask."""
         saved_default = self._cfg.get("default_mode", "")
-
         dlg = ModeDialog(parent=self)
-
-        # If a default is saved, pre-select the right tab
         if saved_default == "main":
             dlg._tabs.setCurrentIndex(0)
         elif saved_default == "update":
             dlg._tabs.setCurrentIndex(1)
-        # empty = always ask — leave on whatever tab shows first (no default)
-
         dlg.exec()
         self._mode = dlg.selected_mode()
-
         if not self._mode:
-            # User somehow dismissed without confirming — force re-prompt
             self._prompt_mode()
             return
-
         self._apply_mode_ui()
 
     # ─────────────────────────────────────────────────────────
@@ -97,20 +363,15 @@ class MainWindow(QMainWindow):
 
     def _apply_mode_ui(self):
         is_main = self._mode == "main"
-
-        # Toolbar — scan/optimize only in Main mode
         self.act_scan.setEnabled(is_main)
         self.act_optimize.setEnabled(is_main)
-        self.act_add.setEnabled(True)   # adding to queue is always fine
-
+        self.act_add.setEnabled(True)
         if is_main:
             self.act_scan.setToolTip("Scan queued disks for reclaimable space")
             self.act_optimize.setToolTip("Optimize checked disks")
         else:
             self.act_scan.setToolTip("Disabled in Update mode — switch to Main mode")
             self.act_optimize.setToolTip("Disabled in Update mode — switch to Main mode")
-
-        # Status bar
         self.lbl_mode.setText(f"  Mode: {'Main ✓' if is_main else 'Update ⚠'}")
         self.lbl_mode.setStyleSheet(
             "font-size:10px;color:#1D9E75;" if is_main
@@ -120,7 +381,6 @@ class MainWindow(QMainWindow):
         self.lbl_admin.setText(
             "  🛡 Admin active  " if is_main else "  🔓 Admin revoked  "
         )
-
         self._log.ok(f"Mode confirmed: {self._mode.upper()}")
 
     def _on_mode_changed(self, mode: str):
@@ -133,7 +393,6 @@ class MainWindow(QMainWindow):
         )
 
     def _guard_main_mode(self, action: str) -> bool:
-        """Return True if allowed. Show warning and return False if in Update mode."""
         if self._mode != "main":
             QMessageBox.warning(
                 self, f"{action} blocked",
@@ -173,10 +432,21 @@ class MainWindow(QMainWindow):
         checkup.addAction("MFA & admin security check", self._security_check)
         mb.addMenu(checkup)
 
+        # ── About menu ──
         about = QMenu("About", self)
-        about.addAction(f"Version {APP_VERSION}")
-        about.addAction("Guide")
-        about.addAction("Support")
+
+        act_version = QAction(f"Version {APP_VERSION}", self)
+        act_version.triggered.connect(self._show_version_dialog)
+        about.addAction(act_version)
+
+        act_guide = QAction("Guide", self)
+        act_guide.triggered.connect(self._show_guide_dialog)
+        about.addAction(act_guide)
+
+        act_about = QAction("About", self)
+        act_about.triggered.connect(self._show_about_dialog)
+        about.addAction(act_about)
+
         mb.addMenu(about)
 
         triggers = QMenu("Triggers", self)
@@ -191,6 +461,24 @@ class MainWindow(QMainWindow):
         if not self._is_pro:
             settings.addAction("Upgrade to Pro →")
         mb.addMenu(settings)
+
+    # ─────────────────────────────────────────────────────────
+    # About actions
+    # ─────────────────────────────────────────────────────────
+
+    def _show_version_dialog(self):
+        VersionDialog(parent=self).exec()
+
+    def _show_guide_dialog(self):
+        """Non-modal guide window — user can keep it open while using the app."""
+        if not hasattr(self, "_guide_win") or not self._guide_win.isVisible():
+            self._guide_win = GuideDialog(parent=self)
+        self._guide_win.show()
+        self._guide_win.raise_()
+        self._guide_win.activateWindow()
+
+    def _show_about_dialog(self):
+        AboutDialog(parent=self).exec()
 
     # ─────────────────────────────────────────────────────────
     # Toolbar
@@ -266,7 +554,6 @@ class MainWindow(QMainWindow):
     # ─────────────────────────────────────────────────────────
 
     def _add_disk_from_browser(self):
-        """Toolbar Add disk → same as Browse & add in the file browser."""
         self.browser._browse_and_add()
 
     def _on_add_to_queue(self, path: str):
@@ -274,7 +561,6 @@ class MainWindow(QMainWindow):
         if not added:
             self._log.warn(f"Already in queue: {Path(path).name}")
 
-    # ── Window-level drag-drop (user drops onto main window) ────
     def dragEnterEvent(self, e):
         if e.mimeData().hasUrls():
             e.acceptProposedAction()
@@ -302,145 +588,64 @@ class MainWindow(QMainWindow):
             return
         paths = self.queue.selected_paths()
         if not paths:
-            self._log.warn("No disks checked in queue."); return
-
-        # ── Pre-flight: check qemu-img for Pro formats on Linux or non-VHD on Windows ──
-        import sys
-        pro_exts   = {".vmdk", ".vdi", ".qcow2"}
-        linux_vhd  = {".vhd", ".vhdx"}
-        needs_qemu = any(
-            Path(p).suffix.lower() in pro_exts
-            or (sys.platform != "win32" and Path(p).suffix.lower() in linux_vhd)
-            for p in paths
-        )
-        if needs_qemu:
-            from src.core.optimizer import _find_tool
-            from src.core.scanner   import _find_qemu_img
-            if not _find_qemu_img():
-                from src.ui.tool_installer import request_tool
-                self._log.warn("qemu-img required for scan — requesting install permission")
-                installed = request_tool("qemu-img", parent=self)
-                if not installed:
-                    self._log.warn("qemu-img not installed — Pro format disks will show errors in scan")
-                    # Continue anyway — scanner will show per-disk error messages
-
+            QMessageBox.information(
+                self, "Nothing selected",
+                "Select at least one disk in the queue to scan."
+            )
+            return
         self.act_scan.setEnabled(False)
         self.act_stop.setEnabled(True)
-        self._log.info(f"Scan started — {len(paths)} disk(s)")
-        for p in paths:
-            self.queue.update_entry(p, status=DiskStatus.SCANNING)
-        self.queue.set_progress(5, "Detecting virtual environments…")
-
-        self._env_worker = EnvDetectorWorker()
-        self._env_worker.signals.finished.connect(
-            lambda envs: self._on_env_detected(envs, paths)
-        )
-        self._env_worker.signals.error.connect(
-            lambda e: self._log.error(f"Env detection: {e}")
-        )
-        self._env_worker.start()
-
-    def _on_env_detected(self, envs, paths):
-        active = running_environments(envs)
-        if active:
-            names = [e.kind.value for e in active]
-            dlg = EnvShutdownDialog(names, parent=self)
-            if dlg.exec() == dlg.DialogCode.Accepted:
-                shutdown_all_running(envs)
-            else:
-                self._log.warn("Scan cancelled — environments still running")
-                self.act_scan.setEnabled(True)
-                self.act_stop.setEnabled(False)
-                return
-
         self._scan_worker = ScannerWorker(paths)
-        self._scan_worker.signals.progress.connect(
-            lambda pct, lbl: self.queue.set_progress(pct, lbl)
-        )
         self._scan_worker.signals.result.connect(self._on_scan_result)
         self._scan_worker.signals.finished.connect(self._on_scan_finished)
-        self._scan_worker.signals.error.connect(
-            lambda e: self._log.error(f"Scan error: {e}")
-        )
         self._scan_worker.start()
 
     def _stop_scan(self):
-        if hasattr(self, "_scan_worker") and self._scan_worker.isRunning():
-            self._scan_worker.abort()
-        self.act_scan.setEnabled(True)
-        self.act_stop.setEnabled(False)
-        self._log.warn("Scan stopped by user")
-        self.queue.set_progress(0, "Idle")
+        if hasattr(self, "_scan_worker"):
+            self._scan_worker.cancel()
 
     def _on_scan_result(self, result):
-        from src.core.history import record_scan_from_result
-        if result.virtual_gb > 0:
-            self._log.info(
-                f"{result.name}: virtual (max) = {result.virtual_gb:.2f} GB, "
-                f"used on disk = {result.actual_gb:.2f} GB, "
-                f"reclaimable = {result.reclaimable_gb:.2f} GB [{result.backend}]"
-            )
-        # Record in history DB
-        try:
-            record_scan_from_result(result)
-        except Exception as e:
-            self._log.warn(f"History record failed: {e}")
-
-        self.queue.update_entry(
-            result.path,
-            status=DiskStatus.READY if result.ok else DiskStatus.ERROR,
-            used_gb=result.actual_gb,
-            virtual_gb=result.virtual_gb,
-            reclaimable_gb=result.reclaimable_gb,
-        )
+        self.queue.update_entry(result.path, reclaimable_gb=result.reclaimable_gb)
 
     def _on_scan_finished(self):
         self.act_scan.setEnabled(True)
         self.act_stop.setEnabled(False)
-        self._log.ok("Scan complete — results ready")
+        self._log.ok("Scan complete")
 
     def _run_optimize(self):
-        if not self._guard_main_mode("Optimization"):
+        if not self._guard_main_mode("Optimize"):
             return
         paths = self.queue.selected_paths()
         if not paths:
-            self._log.warn("No disks checked in queue."); return
+            QMessageBox.information(
+                self, "Nothing selected",
+                "Select at least one disk in the queue to optimize."
+            )
+            return
 
-        # ── Pre-flight: check required tools are installed ────
-        from src.core.optimizer import OptimizerWorker
-        missing_tools = OptimizerWorker.required_tools(paths)
-        for tool_name in missing_tools:
+        from src.core.optimizer import _find_tool
+        missing_tool_paths = []
+        for p in paths:
+            ext = Path(p).suffix.lower()
+            if ext in (".vmdk", ".vdi", ".qcow2") and not _find_tool("qemu-img"):
+                missing_tool_paths.append(p)
+
+        if missing_tool_paths:
             from src.ui.tool_installer import request_tool
-            self._log.warn(f"Required tool missing: {tool_name} — requesting install permission")
-            installed = request_tool(tool_name, parent=self)
-
-            # Refresh mode UI — mode may have changed during tool install flow
-            from src.security.admin import PrivilegeState
-            self._mode = PrivilegeState.mode()
-            self._apply_mode_ui()
-
-            if not installed:
-                self._log.warn(
-                    f"Tool '{tool_name}' not installed or Main mode not restored — "
-                    "optimization of affected disks will be skipped"
-                )
-                # Filter out disks that need this tool and have no fallback
-                paths = [
-                    p for p in paths
-                    if Path(p).suffix.lower() not in {".vmdk", ".vdi", ".qcow2"}
-                       or self._has_fallback(p)
-                ]
-                if not paths:
-                    self._log.warn("No disks left to optimize after tool check — aborting")
-                    return
-
-            # If mode is now Update mode (user declined to restore), stop
-            if self._mode != "main":
-                self._log.warn(
-                    "Still in Update mode — optimization requires Main mode. "
-                    "Switch to Main mode via Settings → Switch mode, then retry."
-                )
+            paths = [
+                p for p in paths
+                if p not in missing_tool_paths or request_tool("qemu-img", parent=self)
+            ]
+            if not paths:
+                self._log.warn("No disks left to optimize after tool check — aborting")
                 return
+
+        if self._mode != "main":
+            self._log.warn(
+                "Still in Update mode — optimization requires Main mode. "
+                "Switch to Main mode via Settings → Switch mode, then retry."
+            )
+            return
 
         names = [p.replace("\\", "/").split("/")[-1] for p in paths]
         dlg = OptimizeWarningDialog(names, parent=self)
@@ -463,19 +668,16 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _has_fallback(path: str) -> bool:
-        """True if the disk can be handled without qemu-img (e.g. VHD/VHDX on Windows via diskpart)."""
         import sys
         ext = Path(path).suffix.lower()
         return ext in (".vhd", ".vhdx") and sys.platform == "win32"
 
     def _on_optimize_result(self, result):
         from src.core.history import record_operation_from_result
-        # Record in history DB — this was missing before
         try:
             record_operation_from_result(result)
         except Exception as e:
             self._log.warn(f"History record failed: {e}")
-
         self.queue.update_entry(
             result.path,
             status=DiskStatus.DONE if result.ok else DiskStatus.ERROR,
@@ -519,8 +721,6 @@ class MainWindow(QMainWindow):
             old_pro = self._is_pro
             self._cfg    = load_settings()
             self._is_pro = self._cfg.get("version", "free") == "pro"
-
-            # If Pro status changed, rebuild browser panel so new extensions show
             if self._is_pro != old_pro:
                 self._log.ok(
                     f"Version changed to {'Pro' if self._is_pro else 'Free'} — "
@@ -532,7 +732,6 @@ class MainWindow(QMainWindow):
                 )
 
     def _rebuild_browser(self):
-        """Replace the browser panel with a new one reflecting Pro status."""
         splitter = self.centralWidget()
         if not hasattr(splitter, "widget"):
             return
@@ -559,14 +758,7 @@ class MainWindow(QMainWindow):
             "Switch back to Main mode when done."
         )
 
-    # ── Disk health check ─────────────────────────────────────
-
     def _health_check(self):
-        """
-        Real disk integrity check for every disk in the queue.
-        Checks: file exists, not locked, header magic valid, can be opened.
-        For .vhdx/.vmdk also queries diskpart/qemu-img for corruption markers.
-        """
         from src.ui.health_dialog import DiskHealthDialog
         queued = [e.path for e in self.queue._entries]
         if not queued:
@@ -578,24 +770,19 @@ class MainWindow(QMainWindow):
             return
         DiskHealthDialog(queued, parent=self).exec()
 
-    # ── Security check ────────────────────────────────────────
-
     def _security_check(self):
         from src.ui.security_dialog import SecurityDialog
         SecurityDialog(parent=self).exec()
-
-    # ── Update profile ────────────────────────────────────────
 
     def _update_profile(self):
         from src.ui.profile_dialog import UpdateProfileDialog
         UpdateProfileDialog(parent=self).exec()
 
     # ─────────────────────────────────────────────────────────
-    # Close event — full cleanup
+    # Close event
     # ─────────────────────────────────────────────────────────
 
     def closeEvent(self, event):
-        # Block if optimization running
         if hasattr(self, "_opt_worker") and self._opt_worker.isRunning():
             QMessageBox.warning(
                 self, "Optimization in progress",
@@ -615,7 +802,6 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
 
-        # 1. Restore internet
         try:
             if not PrivilegeState.internet_allowed():
                 ok, msg = _enable_internet_os()
@@ -623,11 +809,9 @@ class MainWindow(QMainWindow):
         except Exception as e:
             self._log.warn(f"Internet restore error: {e}")
 
-        # 2. Revoke all privilege flags
         PrivilegeState.revoke_all()
         self._log.ok("Privileges revoked")
 
-        # 3. Logout
         try:
             from src.security.mfa import Session
             Session.logout()
