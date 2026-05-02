@@ -94,14 +94,6 @@ class VersionDialog(QDialog):
             layout.addWidget(wrapper)
 
         layout.addSpacing(4)
-        btn = QPushButton("Close")
-        btn.setProperty("role", "primary")
-        btn.setFixedWidth(100)
-        btn.clicked.connect(self.accept)
-        btn_row = QHBoxLayout()
-        btn_row.addStretch()
-        btn_row.addWidget(btn)
-        layout.addLayout(btn_row)
 
 
 class GuideDialog(QDialog):
@@ -125,16 +117,6 @@ class GuideDialog(QDialog):
         title_lbl = QLabel("User Guide")
         title_lbl.setStyleSheet("font-size:14px;font-weight:700;color:#e2e2e0;")
         h_layout.addWidget(title_lbl)
-        h_layout.addStretch()
-        close_btn = QPushButton("✕  Close")
-        close_btn.setFixedHeight(28)
-        close_btn.setStyleSheet(
-            "QPushButton{background:#2a2a34;color:#c8c8c4;border:1px solid #3e3e4a;"
-            "border-radius:4px;padding:0 12px;font-size:11px;}"
-            "QPushButton:hover{background:#3a3a46;color:#e2e2e0;}"
-        )
-        close_btn.clicked.connect(self.close)
-        h_layout.addWidget(close_btn)
         root.addWidget(header)
 
         # ── Scrollable content ──
@@ -266,39 +248,75 @@ class AboutDialog(QDialog):
         dev_heading.setStyleSheet("font-size:11px;font-weight:700;color:#7ab4f8;margin-top:4px;")
         layout.addWidget(dev_heading)
 
-        dev_name = QLabel("Pratham Kruk")
-        dev_name.setStyleSheet("font-size:12px;color:#e2e2e0;")
+        dev_name = QLabel("Pratham Kumar Uikey")
+        dev_name.setStyleSheet("font-size:14px;font-weight:700;color:#e2e2e0;")
         layout.addWidget(dev_name)
 
-        email_lbl = QLabel(
-            'Contact / Support: '
-            '<a href="mailto:prathamkruk41@gmail.com" style="color:#7ab4f8;">'
-            'prathamkruk41@gmail.com</a>'
+        dev_role = QLabel("DevOps & Cloud Practitioner  •  Backend Engineer")
+        dev_role.setStyleSheet("font-size:11px;color:#7ab4f8;margin-bottom:4px;")
+        layout.addWidget(dev_role)
+
+        dev_edu = QLabel("B.Tech ECE (IoT) — IIIT Nagpur  •  Aug 2023 – May 2027")
+        dev_edu.setStyleSheet("font-size:11px;color:#888884;")
+        layout.addWidget(dev_edu)
+
+        dev_loc = QLabel("📍  Nagpur, Maharashtra, India")
+        dev_loc.setStyleSheet("font-size:11px;color:#888884;margin-bottom:6px;")
+        layout.addWidget(dev_loc)
+
+        focus_heading = QLabel("Focus Areas")
+        focus_heading.setStyleSheet("font-size:11px;font-weight:700;color:#7ab4f8;margin-top:4px;")
+        layout.addWidget(focus_heading)
+
+        focus_areas = (
+            "Cloud Infrastructure & AWS Architecture  •  "
+            "Containerized Deployments (Docker, Kubernetes)  •  "
+            "Backend Systems & REST API Design  •  "
+            "CI/CD Pipelines & DevOps Automation  •  "
+            "System Design & Distributed Systems"
         )
-        email_lbl.setOpenExternalLinks(True)
-        email_lbl.setStyleSheet("font-size:12px;color:#c0c0bc;")
-        layout.addWidget(email_lbl)
+        focus_lbl = QLabel(focus_areas)
+        focus_lbl.setWordWrap(True)
+        focus_lbl.setStyleSheet("font-size:11px;color:#c0c0bc;")
+        layout.addWidget(focus_lbl)
+
+        superpower_lbl = QLabel(
+            "💡  \"Making complex infrastructure reliable, automated, and production-ready\""
+        )
+        superpower_lbl.setWordWrap(True)
+        superpower_lbl.setStyleSheet(
+            "font-size:11px;color:#888884;font-style:italic;margin-top:6px;margin-bottom:4px;"
+        )
+        layout.addWidget(superpower_lbl)
+
+        sep3 = QFrame()
+        sep3.setFrameShape(QFrame.Shape.HLine)
+        sep3.setStyleSheet("color:#2a2a30;")
+        layout.addWidget(sep3)
+
+        links_heading = QLabel("Contact & Links")
+        links_heading.setStyleSheet("font-size:11px;font-weight:700;color:#7ab4f8;margin-top:4px;")
+        layout.addWidget(links_heading)
+
+        links = [
+            ("✉  Email",        "mailto:prathamkruk41@gmail.com",                              "prathamkruk41@gmail.com"),
+            ("🔗  LinkedIn",    "https://www.linkedin.com/in/prathamkruikey31",                "linkedin.com/in/prathamkruikey31"),
+            ("🏅  Certifications", "https://www.credly.com/users/pratham-kumar-uikey/badges#credly", "Credly Badges"),
+            ("📁  Projects (Drive)", "https://drive.google.com/drive/folders/1YnEg4I8yFt3KyDKx9DHNTecfETsGt2BO?usp=drive_link", "Google Drive"),
+            ("🐳  Docker Hub",  "https://hub.docker.com/u/pratham1uk",                         "hub.docker.com/u/pratham1uk"),
+        ]
+
+        for label, url, display in links:
+            row_lbl = QLabel(
+                f'{label}:  <a href="{url}" style="color:#7ab4f8;">{display}</a>'
+            )
+            row_lbl.setOpenExternalLinks(True)
+            row_lbl.setStyleSheet("font-size:11px;color:#c0c0bc;")
+            layout.addWidget(row_lbl)
 
         layout.addSpacing(4)
 
-        repo_lbl = QLabel(
-            'GitHub: '
-            '<a href="https://github.com/pratham1kruk/ozonemaster" style="color:#7ab4f8;">'
-            'github.com/pratham1kruk/ozonemaster</a>'
-        )
-        repo_lbl.setOpenExternalLinks(True)
-        repo_lbl.setStyleSheet("font-size:12px;color:#c0c0bc;")
-        layout.addWidget(repo_lbl)
-
-        layout.addSpacing(12)
-        btn = QPushButton("Close")
-        btn.setProperty("role", "primary")
-        btn.setFixedWidth(100)
-        btn.clicked.connect(self.accept)
-        btn_row = QHBoxLayout()
-        btn_row.addStretch()
-        btn_row.addWidget(btn)
-        layout.addLayout(btn_row)
+        layout.addSpacing(6)
 
 
 # ─────────────────────────────────────────────────────────
