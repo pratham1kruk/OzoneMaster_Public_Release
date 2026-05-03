@@ -1,13 +1,4 @@
-"""
-main.py — OzoneMaster entry point.
-
-CLI flags:
-  --pro               Enable Pro tier for this session (unlocks .vmdk/.vdi/.qcow2)
-  --skip-admin-check  [DEV] Bypass admin/root check (UI testing only)
-
-Env vars:
-  OZONEMASTER_PRO=1          Same as --pro
-  OZONEMASTER_SKIP_ADMIN=1   Same as --skip-admin-check
+"""main.py — OzoneMaster entry point.
 
 shell=False enforced everywhere — no shell string execution.
 """
@@ -50,11 +41,11 @@ def main():
     )
     args, _ = parser.parse_known_args()
 
-    force_pro  = args.pro   or os.environ.get("OZONEMASTER_PRO",         "").strip() == "1"
+    force_pro  = args.pro or os.environ.get("OZONEMASTER_PRO", "").strip() == "1"
     skip_admin = getattr(args, "skip_admin_check", False) \
                  or os.environ.get("OZONEMASTER_SKIP_ADMIN", "").strip() == "1"
 
-    # ── Privilege gate ────────────────────────────────────────
+    # ── Privilege gate ─────────────────────────────────────────
     if not skip_admin and not _check_privileges():
         from PySide6.QtWidgets import QApplication, QMessageBox
         _app = QApplication(sys.argv)
@@ -69,9 +60,8 @@ def main():
             _relaunch_as_admin()
         sys.exit(1)
 
-    # ── Qt application ────────────────────────────────────────
+    # ── Qt application ─────────────────────────────────────────
     from PySide6.QtWidgets import QApplication
-    from src.ui.main_window import MainWindow
     from src.ui.theme import apply_theme
     from src.ui.dialogs import load_settings, save_settings
 
@@ -82,7 +72,7 @@ def main():
 
     apply_theme(app)
 
-    # ── Apply --pro flag ──────────────────────────────────────
+    # ── Apply --pro flag ───────────────────────────────────────
     if force_pro:
         cfg = load_settings()
         if cfg.get("version") != "pro":
@@ -90,17 +80,22 @@ def main():
             save_settings(cfg)
             print("[OzoneMaster] Pro tier enabled — .vmdk/.vdi/.qcow2 unlocked")
 
-    # ── Init history DB + session ─────────────────────────────
+    # ── Init history DB + session ──────────────────────────────
     from src.core.history import init_db, start_session
     from src.utils.platform import os_name
     init_db()
     cfg = load_settings()
     start_session(platform=os_name(), version=cfg.get("version", "free"))
 
-    # ── First-run wizard (skipped if credentials already exist) ──
+    # ── First-run wizard ───────────────────────────────────────
     from src.ui.setup_wizard import SetupWizard
     SetupWizard.run_if_needed()
 
+    # ── Main window ────────────────────────────────────────────
+    # The splash overlay is created inside MainWindow.__init__
+    # and starts automatically on first window show.
+    # It calls run_startup_sequence() (login + mode) when done.
+    from src.ui.main_window import MainWindow
     window = MainWindow()
     window.show()
 
