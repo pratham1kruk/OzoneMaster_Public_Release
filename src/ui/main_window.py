@@ -350,12 +350,43 @@ class MainWindow(QMainWindow):
             f"Platform: {'Windows' if is_windows() else 'Linux'}  "
             f"Elevated: {'yes' if is_elevated() else 'no'}"
         )
+        # Splash overlay — starts after event loop is running
+        # (QTimer 0ms fires after window is fully painted).
+        from src.ui.splash import OzoneSplashOverlay
+        from PySide6.QtCore import QTimer as _QTimer
+        self._splash = OzoneSplashOverlay(self)
+        _QTimer.singleShot(0, self._start_splash)
 
-        # ── Launch sequence ──
-        if not MFADialog.run_login(parent=self):
+    def _start_splash(self):
+        # No on_done callback — splash stays until we manually dismiss it
+        self._splash.start()
+        # Immediately kick off login; splash remains visible behind the dialog
+        self.run_startup_sequence()
+
+    def run_startup_sequence(self):
+        """Login + mode select — splash stays up the whole time, dismissed at end."""
+        if not self._run_login_positioned():
             import sys; sys.exit(0)
-
         self._prompt_mode()
+        # Both login and mode selection are done — now dismiss the splash
+        if hasattr(self, "_splash"):
+            self._splash.dismiss()
+
+    def _run_login_positioned(self) -> bool:
+        from src.security.mfa import Session, credentials_exist
+        from PySide6.QtCore import QPoint
+        if Session.is_authenticated():
+            return True
+        if not credentials_exist():
+            return True
+        dlg = MFADialog(self)
+        dlg.adjustSize()
+        dw = dlg.width()
+        dh = dlg.height()
+        x  = (self.width()  - dw) // 2
+        y  = int(self.height() * 0.56) - dh // 2
+        dlg.move(self.mapToGlobal(QPoint(x, y)))
+        return dlg.exec() == dlg.DialogCode.Accepted
 
     # ─────────────────────────────────────────────────────────
     # Launch helpers
