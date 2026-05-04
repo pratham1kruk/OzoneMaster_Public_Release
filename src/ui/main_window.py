@@ -384,7 +384,7 @@ class MainWindow(QMainWindow):
         dw = dlg.width()
         dh = dlg.height()
         x  = (self.width()  - dw) // 2
-        y  = int(self.height() * 0.56) - dh // 2
+        y = int(self.height() * 0.65) - dh // 2
         dlg.move(self.mapToGlobal(QPoint(x, y)))
         return dlg.exec() == dlg.DialogCode.Accepted
 
