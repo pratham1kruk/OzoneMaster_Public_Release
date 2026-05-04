@@ -1,0 +1,74 @@
+<svg width="300" height="300" viewBox="0 0 300 300" xmlns="http://www.w3.org/2000/svg">
+  <title>OzoneMaster App Icon</title>
+  <desc>OzoneMaster icon - dark navy background with O3 orbital design</desc>
+  <defs>
+    <radialGradient id="coreG" cx="50%" cy="50%" r="50%">
+      <stop offset="0%"   stop-color="#ffffff" stop-opacity="1"/>
+      <stop offset="35%"  stop-color="#bbdefb" stop-opacity="0.95"/>
+      <stop offset="70%"  stop-color="#1976d2" stop-opacity="0.5"/>
+      <stop offset="100%" stop-color="#0d47a1" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="outerG" cx="50%" cy="50%" r="50%">
+      <stop offset="0%"   stop-color="#90caf9" stop-opacity="0.4"/>
+      <stop offset="100%" stop-color="#1565c0" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Dark navy background -->
+  <rect width="300" height="300" rx="60" fill="#0d1a2e"/>
+
+  <!-- Outer glow halo -->
+  <circle cx="150" cy="150" r="80" fill="url(#outerG)"/>
+
+  <!-- Dashed outer ring -->
+  <circle cx="150" cy="150" r="128" fill="none" stroke="#1976d2" stroke-width="1" stroke-dasharray="4 4" opacity="0.3"/>
+
+  <!-- Orbit 1 -->
+  <ellipse cx="150" cy="150" rx="110" ry="38" fill="none" stroke="#1976d2" stroke-width="1.8" opacity="0.6" transform="rotate(-35 150 150)"/>
+  <!-- Orbit 2 -->
+  <ellipse cx="150" cy="150" rx="110" ry="38" fill="none" stroke="#42a5f5" stroke-width="1.2" opacity="0.45" transform="rotate(45 150 150)"/>
+  <!-- Orbit 3 flat -->
+  <ellipse cx="150" cy="150" rx="100" ry="20" fill="none" stroke="#1565c0" stroke-width="1" opacity="0.35"/>
+
+  <!-- Inner base circle -->
+  <circle cx="150" cy="150" r="58" fill="#0d1e3a"/>
+  <circle cx="150" cy="150" r="58" fill="none" stroke="#1976d2" stroke-width="2"/>
+  <circle cx="150" cy="150" r="51" fill="none" stroke="#90caf9" stroke-width="1" opacity="0.5"/>
+
+  <!-- Cardinal star rays -->
+  <polygon points="150,93 154,143 150,150 146,143"  fill="#1565c0" opacity="0.85"/>
+  <polygon points="150,207 154,157 150,150 146,157" fill="#1565c0" opacity="0.85"/>
+  <polygon points="93,150 143,146 150,150 143,154"  fill="#1565c0" opacity="0.85"/>
+  <polygon points="207,150 157,146 150,150 157,154" fill="#1565c0" opacity="0.85"/>
+  <!-- Diagonal rays -->
+  <polygon points="110,110 144,142 150,150 142,144" fill="#42a5f5" opacity="0.75"/>
+  <polygon points="190,110 156,142 150,150 158,144" fill="#42a5f5" opacity="0.75"/>
+  <polygon points="110,190 144,158 150,150 142,156" fill="#42a5f5" opacity="0.75"/>
+  <polygon points="190,190 156,158 150,150 158,156" fill="#42a5f5" opacity="0.75"/>
+
+  <!-- Core glow -->
+  <circle cx="150" cy="150" r="44" fill="url(#coreG)"/>
+
+  <!-- O3 backing -->
+  <circle cx="150" cy="150" r="30" fill="#0a1628" opacity="0.92"/>
+
+  <!-- O3 text -->
+  <text x="136" y="163" font-family="Arial, sans-serif" font-size="36" font-weight="bold" fill="#90caf9">O</text>
+  <text x="162" y="170" font-family="Arial, sans-serif" font-size="20" font-weight="bold" fill="#64b5f6">3</text>
+
+  <!-- Sparkle dots -->
+  <circle cx="124" cy="118" r="2.5" fill="white" opacity="0.9"/>
+  <circle cx="176" cy="118" r="2"   fill="white" opacity="0.8"/>
+  <circle cx="178" cy="182" r="2"   fill="white" opacity="0.8"/>
+
+  <!-- Moon 1 -->
+  <circle cx="68"  cy="99"  r="8" fill="#1976d2"/>
+  <circle cx="73"  cy="96"  r="6" fill="#bbdefb"/>
+  <!-- Moon 2 -->
+  <circle cx="232" cy="201" r="8" fill="#1976d2"/>
+  <circle cx="237" cy="198" r="6" fill="#bbdefb"/>
+
+  <!-- Amber dots -->
+  <circle cx="220" cy="106" r="5" fill="#f0a500"/>
+  <circle cx="80"  cy="194" r="5" fill="#f0a500"/>
+</svg>
