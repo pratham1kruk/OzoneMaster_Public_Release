@@ -72,6 +72,15 @@ def main():
 
     apply_theme(app)
 
+    # ── App icon ───────────────────────────────────────────────
+    from PySide6.QtGui import QIcon
+    from PySide6.QtCore import QDir
+    import sys as _sys
+    # Icon is next to main.py in the project root — works both in dev and PyInstaller
+    _icon_path = str(Path(__file__).parent / "ozonemaster_icon.svg")
+    if Path(_icon_path).exists():
+        app.setWindowIcon(QIcon(_icon_path))
+
     # ── Apply --pro flag ───────────────────────────────────────
     if force_pro:
         cfg = load_settings()
