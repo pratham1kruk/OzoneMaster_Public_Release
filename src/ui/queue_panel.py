@@ -55,9 +55,9 @@ class DiskEntry:
     path:           str
     name:           str        = field(init=False)
     ext:            str        = field(init=False)
-    used_gb:        float      = 0.0   # actual bytes on host disk
-    virtual_gb:     float      = 0.0   # max size guest sees (log only)
-    reclaimable_gb: float      = 0.0   # how much diskpart can recover
+    used_gb:        float      = 0.0
+    virtual_gb:     float      = 0.0
+    reclaimable_gb: float      = 0.0
     status:         DiskStatus = DiskStatus.READY
 
     def __post_init__(self):
@@ -70,12 +70,12 @@ class DiskEntry:
 # Column indices
 # ─────────────────────────────────────────────
 
-COL_CHK     = 0   # checkbox
-COL_NAME    = 1   # filename + directory
-COL_TYPE    = 2   # extension badge
-COL_USED    = 3   # used on disk (GB)
-COL_RECLAIM = 4   # reclaimable (GB + mini bar)
-COL_STATUS  = 5   # status pill
+COL_CHK     = 0
+COL_NAME    = 1
+COL_TYPE    = 2
+COL_USED    = 3
+COL_RECLAIM = 4
+COL_STATUS  = 5
 NUM_COLS    = 6
 
 HEADERS = ["", "Name / Path", "Type", "Used on disk", "Reclaimable", "Status"]
@@ -112,7 +112,6 @@ class QueuePanel(QWidget):
         hl.addWidget(lbl)
         hl.addStretch()
 
-        # Remove selected button
         self.btn_remove = QPushButton("✕  Remove selected")
         self.btn_remove.setStyleSheet(
             "border:none;color:#f07070;font-size:10px;background:transparent;"
@@ -124,7 +123,6 @@ class QueuePanel(QWidget):
         sep.setStyleSheet("color:#2a2a30;font-size:10px;")
         hl.addWidget(sep)
 
-        # Clear done button
         self.btn_clear = QPushButton("Clear done")
         self.btn_clear.setStyleSheet(
             "border:none;color:#7ab4f8;font-size:10px;background:transparent;"
@@ -137,12 +135,12 @@ class QueuePanel(QWidget):
         self.table = QTableWidget(0, NUM_COLS)
         self.table.setHorizontalHeaderLabels(HEADERS)
         hh = self.table.horizontalHeader()
-        hh.setSectionResizeMode(COL_CHK,    QHeaderView.ResizeMode.Fixed)
-        hh.setSectionResizeMode(COL_NAME,   QHeaderView.ResizeMode.Stretch)
-        hh.setSectionResizeMode(COL_TYPE,   QHeaderView.ResizeMode.Fixed)
-        hh.setSectionResizeMode(COL_USED,   QHeaderView.ResizeMode.Fixed)
-        hh.setSectionResizeMode(COL_RECLAIM,QHeaderView.ResizeMode.Fixed)
-        hh.setSectionResizeMode(COL_STATUS, QHeaderView.ResizeMode.Fixed)
+        hh.setSectionResizeMode(COL_CHK,     QHeaderView.ResizeMode.Fixed)
+        hh.setSectionResizeMode(COL_NAME,    QHeaderView.ResizeMode.Stretch)
+        hh.setSectionResizeMode(COL_TYPE,    QHeaderView.ResizeMode.Fixed)
+        hh.setSectionResizeMode(COL_USED,    QHeaderView.ResizeMode.Fixed)
+        hh.setSectionResizeMode(COL_RECLAIM, QHeaderView.ResizeMode.Fixed)
+        hh.setSectionResizeMode(COL_STATUS,  QHeaderView.ResizeMode.Fixed)
         self.table.setColumnWidth(COL_CHK,     30)
         self.table.setColumnWidth(COL_TYPE,    65)
         self.table.setColumnWidth(COL_USED,    90)
@@ -202,13 +200,11 @@ class QueuePanel(QWidget):
 
     def add_disk(self, path: str) -> bool:
         """Add disk to queue. Returns False if already present."""
-        # Normalise path separators
         path = str(Path(path).resolve())
         if any(e.path == path for e in self._entries):
             self._log.warn(f"Already in queue: {Path(path).name}")
             return False
         entry = DiskEntry(path=path)
-        # Pre-fill used_gb from stat so table isn't blank before scan
         try:
             entry.used_gb = Path(path).stat().st_size / 1_073_741_824
         except OSError:
@@ -222,7 +218,7 @@ class QueuePanel(QWidget):
         return True
 
     def update_entry(self, path: str, **kwargs):
-        """Update fields and redraw row. Accepts used_gb, reclaimable_gb, virtual_gb, status."""
+        """Update fields and redraw row."""
         norm = str(Path(path).resolve())
         for i, entry in enumerate(self._entries):
             if entry.path == norm:
@@ -247,7 +243,7 @@ class QueuePanel(QWidget):
         return result
 
     def remove_selected(self):
-        """Remove checked rows from queue (only if not currently running)."""
+        """Remove only checked rows (unchecked rows are untouched)."""
         to_remove = []
         for i, entry in enumerate(self._entries):
             w = self.table.cellWidget(i, COL_CHK)
@@ -259,7 +255,10 @@ class QueuePanel(QWidget):
                     continue
                 to_remove.append(entry.path)
 
-        # Remove in reverse index order so indices stay valid
+        if not to_remove:
+            self._log.warn("Remove selected: no disks checked")
+            return
+
         for path in to_remove:
             idx = next((i for i, e in enumerate(self._entries) if e.path == path), None)
             if idx is not None:
@@ -284,7 +283,7 @@ class QueuePanel(QWidget):
         self.table.setRowHeight(row, 46)
 
         chk = QCheckBox()
-        chk.setChecked(True)
+        chk.setChecked(False)          # ← FIX: unchecked by default
         chk.setStyleSheet("margin-left:7px;")
         self.table.setCellWidget(row, COL_CHK, chk)
 
@@ -292,7 +291,6 @@ class QueuePanel(QWidget):
 
     def _refresh_row(self, row: int, entry: DiskEntry):
         from src.utils.validator import extension_tier
-        from PySide6.QtGui import QColor
 
         # ── Name / path cell ──
         name_w = QWidget()
@@ -321,11 +319,10 @@ class QueuePanel(QWidget):
         self.table.setCellWidget(row, COL_TYPE, t)
 
         # ── Used on disk ──
-        used_txt = f"{entry.used_gb:.2f} GB" if entry.used_gb > 0 else "—"
+        used_txt  = f"{entry.used_gb:.2f} GB" if entry.used_gb > 0 else "—"
         used_item = QTableWidgetItem(used_txt)
         used_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignVCenter)
         used_item.setForeground(QColor("#c0c0bc"))
-        # Show virtual size in tooltip
         if entry.virtual_gb > 0:
             used_item.setToolTip(
                 f"Virtual (max) size: {entry.virtual_gb:.2f} GB\n"
