@@ -18,7 +18,7 @@ Session model:
                    (Linux: root actually dropped via setresuid)
                    (Windows: all privileged calls software-blocked)
 
-All subprocess calls use shell=False.
+All subprocess calls use shell=False + CREATE_NO_WINDOW on Windows.
 """
 
 from __future__ import annotations
@@ -32,6 +32,13 @@ from PySide6.QtCore import QObject, Signal
 
 from src.utils.platform import is_windows, is_linux
 from src.core.logger import OzoneLogger
+
+
+# ─────────────────────────────────────────────
+# Windows no-console flag (0 on Linux — no-op)
+# ─────────────────────────────────────────────
+
+_NO_WINDOW: int = 0x08000000 if sys.platform == "win32" else 0
 
 
 # ─────────────────────────────────────────────
@@ -175,13 +182,22 @@ def enable_hyperv() -> tuple[bool, str]:
 
 
 # ─────────────────────────────────────────────
-# subprocess helper
+# subprocess helper — no console window on Windows
 # ─────────────────────────────────────────────
 
 def _run(cmd: list[str], timeout: int = 30) -> tuple[int, str, str]:
+    """
+    Run a subprocess without showing a console window on Windows.
+    shell=False always. CREATE_NO_WINDOW is 0 on Linux (no-op).
+    """
     try:
         r = subprocess.run(
-            cmd, shell=False, capture_output=True, text=True, timeout=timeout
+            cmd,
+            shell=False,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            creationflags=_NO_WINDOW,   # ← no PowerShell window flash
         )
         return r.returncode, r.stdout.strip(), r.stderr.strip()
     except FileNotFoundError:

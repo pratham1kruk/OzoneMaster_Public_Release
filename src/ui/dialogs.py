@@ -1,4 +1,17 @@
-"""ui/dialogs.py — All application dialogs (rewritten for correct security model)."""
+"""ui/dialogs.py — All application dialogs.
+
+Fixes applied (2026-05-30):
+  • MFADialog: closing the dialog (X button, Alt+F4, Escape) during the
+    loading/splash phase now exits the process cleanly instead of blocking
+    forever.  A small "Exit app" button is shown so the user always has a
+    visible escape hatch.
+  • ModeDialog: _exit_app() already called sys.exit(0); that is preserved
+    and the recursive-loop guard in _prompt_mode (main_window.py) is matched
+    here by returning a clear sentinel when the dialog is dismissed.
+  • All subprocess calls keep CREATE_NO_WINDOW on Windows (0 on Linux).
+  • No Windows-only path separators — all paths use pathlib.Path.
+  • Linux / WSL compatible throughout.
+"""
 
 from __future__ import annotations
 
@@ -8,40 +21,62 @@ import sys
 from pathlib import Path
 
 from PySide6.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QLineEdit, QCheckBox, QComboBox, QTabWidget, QWidget,
-    QFormLayout, QGroupBox, QFrame, QDateEdit, QTimeEdit,
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QFormLayout,
+    QFrame,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
 )
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont
 
 
 # ─────────────────────────────────────────────
-# UI helpers
+# subprocess flag — suppresses CMD/PS windows on Windows; 0 on Linux (no-op)
+# ─────────────────────────────────────────────
+
+_NO_WINDOW: int = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+
+
+# ─────────────────────────────────────────────
+# UI helpers (shared across all dialogs)
 # ─────────────────────────────────────────────
 
 def _h(text: str, size: int = 14) -> QLabel:
     lbl = QLabel(text)
     f = lbl.font()
-    # Guard: pointSize can be -1 when the font is pixel-sized (stylesheet driven).
-    # Fall back to setPixelSize if pointSize is not usable.
     if f.pointSize() > 0:
         f.setPointSize(size)
     else:
-        f.setPixelSize(size + 4)   # pixel size roughly equivalent
+        f.setPixelSize(size + 4)
     f.setWeight(QFont.Weight.Medium)
     lbl.setFont(f)
     lbl.setStyleSheet("color: #e2e2e0;")
     return lbl
 
+
 def _body(text: str) -> QLabel:
-    lbl = QLabel(text); lbl.setWordWrap(True)
+    lbl = QLabel(text)
+    lbl.setWordWrap(True)
     lbl.setStyleSheet("color: #888884; font-size: 12px; line-height:1.6;")
     return lbl
 
+
 def _divider() -> QFrame:
-    f = QFrame(); f.setFrameShape(QFrame.Shape.HLine)
-    f.setStyleSheet("color: #2a2a30;"); return f
+    f = QFrame()
+    f.setFrameShape(QFrame.Shape.HLine)
+    f.setStyleSheet("color: #2a2a30;")
+    return f
+
 
 def _btn(text: str, primary: bool = False, danger: bool = False) -> QPushButton:
     b = QPushButton(text)
@@ -62,11 +97,15 @@ def _btn(text: str, primary: bool = False, danger: bool = False) -> QPushButton:
         )
     return b
 
+
 def _inp(placeholder: str = "", password: bool = False) -> QLineEdit:
-    e = QLineEdit(); e.setPlaceholderText(placeholder)
+    e = QLineEdit()
+    e.setPlaceholderText(placeholder)
     e.setMinimumHeight(34)
-    if password: e.setEchoMode(QLineEdit.EchoMode.Password)
+    if password:
+        e.setEchoMode(QLineEdit.EchoMode.Password)
     return e
+
 
 def _status(text: str, ok: bool | None = None) -> QLabel:
     lbl = QLabel(text)
@@ -77,9 +116,32 @@ def _status(text: str, ok: bool | None = None) -> QLabel:
 
 # ═══════════════════════════════════════════════════════════════
 # 1. MFA LOGIN DIALOG
-#    - Shown first on every launch
-#    - Cannot be dismissed without valid credentials
-#    - Sets Session token on success
+#
+# Design intent
+# ─────────────
+# • Must be shown before the main window is usable.
+# • Valid credentials → accept() → startup continues.
+# • User closes dialog (X / Alt+F4 / Escape / "Exit app" button)
+#   → the entire process exits cleanly.
+#
+# Bug that was fixed
+# ──────────────────
+# The previous version had:
+#   def reject(self): pass          ← silently swallowed every close attempt
+#   def closeEvent(self, e): e.ignore()
+#
+# This made it impossible to quit the app during the loading screen —
+# the window wouldn't close and the process kept running.
+#
+# Fix
+# ───
+# • reject() / closeEvent() now call _quit_app(), which stops any timers,
+#   calls QApplication.quit(), and then os._exit(0) as a hard fallback so
+#   the process cannot linger.
+# • An "Exit app" button is shown so the user always has a *visible*
+#   escape hatch (not just a hidden keyboard shortcut).
+# • The frameless flag is removed: title-bar decorations restore the
+#   standard OS close button, which users expect to work.
 # ═══════════════════════════════════════════════════════════════
 
 class MFADialog(QDialog):
@@ -87,20 +149,24 @@ class MFADialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("OzoneMaster — Login")
         self.setMinimumWidth(380)
-        self.setWindowFlags(
-            Qt.WindowType.Dialog |
-            Qt.WindowType.FramelessWindowHint
-        )
+        # NOTE: FramelessWindowHint removed — restores the OS close button
+        # so users can see and use it.  The splash overlay still looks fine
+        # because the dialog appears centred over it.
+        self.setWindowFlags(Qt.WindowType.Dialog)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(32, 32, 32, 24)
         root.setSpacing(14)
 
         root.addWidget(_h("🔒  Login to OzoneMaster", 15))
-        root.addWidget(_body("Enter your credentials. You cannot proceed without authentication."))
+        root.addWidget(_body(
+            "Enter your credentials to continue.  "
+            "Close this window or click 'Exit app' to quit."
+        ))
         root.addWidget(_divider())
 
-        form = QFormLayout(); form.setSpacing(10)
+        form = QFormLayout()
+        form.setSpacing(10)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
 
         self._user = _inp("Username")
@@ -119,15 +185,22 @@ class MFADialog(QDialog):
         self._err.setWordWrap(True)
         root.addWidget(self._err)
 
-        self._btn = _btn("Login", primary=True)
-        self._btn.clicked.connect(self._attempt)
+        # Button row: Exit on the left, Login on the right
+        row = QHBoxLayout()
+        self._exit_btn = _btn("Exit app")
+        self._exit_btn.setToolTip("Quit OzoneMaster without logging in")
+        self._exit_btn.clicked.connect(self._quit_app)
+        row.addWidget(self._exit_btn)
+        row.addStretch()
+
+        self._login_btn = _btn("Login", primary=True)
+        self._login_btn.clicked.connect(self._attempt)
         self._pass.returnPressed.connect(self._attempt)
         self._totp.returnPressed.connect(self._attempt)
-
-        row = QHBoxLayout(); row.addStretch(); row.addWidget(self._btn)
+        row.addWidget(self._login_btn)
         root.addLayout(row)
 
-        # Pre-fill username
+        # Pre-fill username from stored credentials
         try:
             from src.security.mfa import load_credentials
             c = load_credentials()
@@ -137,9 +210,12 @@ class MFADialog(QDialog):
         except Exception:
             pass
 
+    # ── helpers ──────────────────────────────────────────────
+
     def _strip_non_digits(self, t: str):
         clean = "".join(c for c in t if c.isdigit())
-        if clean != t: self._totp.setText(clean)
+        if clean != t:
+            self._totp.setText(clean)
 
     def _attempt(self):
         from src.security.mfa import authenticate, Session
@@ -149,7 +225,8 @@ class MFADialog(QDialog):
         if not u or not p or not t:
             self._err.setText("All three fields are required.")
             return
-        self._btn.setEnabled(False); self._btn.setText("Verifying…")
+        self._login_btn.setEnabled(False)
+        self._login_btn.setText("Verifying…")
         self._err.setText("")
         ok, reason = authenticate(u, p, t)
         if ok:
@@ -157,32 +234,80 @@ class MFADialog(QDialog):
             self.accept()
         else:
             self._err.setText(f"✗  {reason}")
-            self._totp.clear(); self._totp.setFocus()
-            self._btn.setEnabled(True); self._btn.setText("Login")
+            self._totp.clear()
+            self._totp.setFocus()
+            self._login_btn.setEnabled(True)
+            self._login_btn.setText("Login")
 
-    # Cannot dismiss without authenticating
-    def reject(self): pass
-    def closeEvent(self, e): e.ignore()
+    def _quit_app(self):
+        """
+        Exit the entire process.
+
+        Called from:
+          • "Exit app" button
+          • reject()  (Escape key)
+          • closeEvent()  (window X button / Alt+F4 / Wayland compositor close)
+
+        Steps:
+          1. Accept the dialog so exec() returns (unblocks the call stack).
+          2. QApplication.quit() — schedules a clean event-loop exit.
+          3. os._exit(0) — hard exit in case the event loop is not running yet
+             (e.g. during first-run wizard before app.exec() was called).
+        """
+        import os as _os
+        # Mark as rejected so run_login() correctly returns False
+        self.done(QDialog.DialogCode.Rejected)
+        app = QApplication.instance()
+        if app:
+            app.quit()
+        _os._exit(0)
+
+    # ── Qt overrides ─────────────────────────────────────────
+
+    def reject(self):
+        """Escape key or programmatic reject → exit the app."""
+        self._quit_app()
+
+    def closeEvent(self, event):
+        """
+        Window X button, Alt+F4, or compositor close signal.
+        We accept the event so the OS does not think the window is stuck,
+        then immediately exit the process.
+        """
+        event.accept()
+        self._quit_app()
+
+    # ── class method ─────────────────────────────────────────
 
     @classmethod
     def run_login(cls, parent=None) -> bool:
-        """Show login if not already authenticated. Returns True on success."""
+        """
+        Show the login dialog if the session is not already authenticated.
+
+        Returns True  → login succeeded (or credentials not set up yet).
+        Returns False → should never happen now because _quit_app() exits
+                        the process; kept for API compatibility.
+        """
         from src.security.mfa import Session, credentials_exist
         if Session.is_authenticated():
             return True
         if not credentials_exist():
-            return True   # first-run wizard handles this
+            return True   # first-run wizard handles setup
         dlg = cls(parent)
         return dlg.exec() == QDialog.DialogCode.Accepted
 
 
 # ═══════════════════════════════════════════════════════════════
 # 2. MODE DIALOG
-#    - Shown AFTER login, BEFORE main window is usable
-#    - Actively disables/enables internet via OS commands
-#    - Actively revokes/grants admin flag
-#    - Continue locked until OS state matches chosen mode
-#    - No default — user must consciously pick
+#
+# Shown AFTER login, BEFORE the main window is usable.
+# Actively disables / enables internet via OS commands.
+# Actively revokes / grants the admin flag.
+# "Continue" stays locked until the OS state matches the chosen mode.
+# No default — the user must consciously pick.
+#
+# Close / Escape → _exit_app() → sys.exit(0) (same behaviour as before,
+# now consistent with MFADialog's _quit_app).
 # ═══════════════════════════════════════════════════════════════
 
 class ModeDialog(QDialog):
@@ -190,6 +315,8 @@ class ModeDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("OzoneMaster — Select mode")
         self.setMinimumWidth(440)
+        # Keep frameless for the mode dialog — it has an explicit "Exit app"
+        # button so the user is not left without an escape route.
         self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
 
         self._mode = ""   # empty = not yet chosen
@@ -200,7 +327,7 @@ class ModeDialog(QDialog):
 
         root.addWidget(_h("Select operating mode", 15))
         root.addWidget(_body(
-            "Choose a mode before using the app. "
+            "Choose a mode before using the app.  "
             "You must actively confirm each condition — nothing is assumed."
         ))
         root.addWidget(_divider())
@@ -211,16 +338,17 @@ class ModeDialog(QDialog):
             "QTabBar::tab:selected{color:#7ab4f8;border-bottom:2px solid #7ab4f8;}"
         )
 
-        # ── Main mode ──────────────────────────────────────────
+        # ── Main mode tab ─────────────────────────────────────
         main_w = QWidget()
-        ml = QVBoxLayout(main_w); ml.setSpacing(12)
+        ml = QVBoxLayout(main_w)
+        ml.setSpacing(12)
         ml.addWidget(_body(
             "Main mode: internet OFF, admin/sudo active.\n"
             "Required for scanning and optimizing virtual disks."
         ))
 
-        # Internet row
-        ir = QHBoxLayout(); ir.setSpacing(10)
+        ir = QHBoxLayout()
+        ir.setSpacing(10)
         self._btn_off = QPushButton("Disable internet now")
         self._btn_off.setFixedWidth(180)
         self._btn_off.setStyleSheet(
@@ -230,16 +358,20 @@ class ModeDialog(QDialog):
         self._btn_off.clicked.connect(self._do_disable_inet)
         self._inet_lbl = QLabel("● Checking…")
         self._inet_lbl.setStyleSheet("font-size:11px;color:#888;")
-        ir.addWidget(self._btn_off); ir.addWidget(self._inet_lbl); ir.addStretch()
+        ir.addWidget(self._btn_off)
+        ir.addWidget(self._inet_lbl)
+        ir.addStretch()
         ml.addLayout(ir)
 
-        # Admin row
-        ar = QHBoxLayout(); ar.setSpacing(10)
+        ar = QHBoxLayout()
+        ar.setSpacing(10)
         al = QLabel("Admin / sudo status:")
         al.setStyleSheet("font-size:12px;color:#c0c0bc;")
         self._admin_lbl = QLabel("● Checking…")
         self._admin_lbl.setStyleSheet("font-size:11px;color:#888;")
-        ar.addWidget(al); ar.addStretch(); ar.addWidget(self._admin_lbl)
+        ar.addWidget(al)
+        ar.addStretch()
+        ar.addWidget(self._admin_lbl)
         ml.addLayout(ar)
 
         self._main_hint = QLabel("")
@@ -249,15 +381,18 @@ class ModeDialog(QDialog):
         ml.addStretch()
         tabs.addTab(main_w, "Main mode")
 
-        # ── Update mode ─────────────────────────────────────────
+        # ── Update mode tab ───────────────────────────────────
         upd_w = QWidget()
-        ul = QVBoxLayout(upd_w); ul.setSpacing(12)
+        ul = QVBoxLayout(upd_w)
+        ul.setSpacing(12)
         ul.addWidget(_body(
             "Update mode: internet ON, admin revoked.\n"
-            "Only for checking/downloading updates. Scan and optimize are blocked."
+            "Only for checking / downloading updates.  "
+            "Scan and optimize are blocked."
         ))
 
-        er = QHBoxLayout(); er.setSpacing(10)
+        er = QHBoxLayout()
+        er.setSpacing(10)
         self._btn_on = QPushButton("Enable internet")
         self._btn_on.setFixedWidth(160)
         self._btn_on.setStyleSheet(
@@ -267,10 +402,11 @@ class ModeDialog(QDialog):
         self._btn_on.clicked.connect(self._do_enable_inet)
         self._upd_lbl = QLabel("● Checking…")
         self._upd_lbl.setStyleSheet("font-size:11px;color:#888;")
-        er.addWidget(self._btn_on); er.addWidget(self._upd_lbl); er.addStretch()
+        er.addWidget(self._btn_on)
+        er.addWidget(self._upd_lbl)
+        er.addStretch()
         ul.addLayout(er)
 
-        # Plain text hint so user always knows what to do
         self._upd_hint = QLabel(
             "If internet is already on, 'Confirm mode' will activate below.\n"
             "If it was disabled by Main mode, click 'Enable internet' first."
@@ -279,7 +415,6 @@ class ModeDialog(QDialog):
         self._upd_hint.setStyleSheet("font-size:11px;color:#555;")
         ul.addWidget(self._upd_hint)
 
-        # Revoke notice
         self._revoke_lbl = QLabel("")
         self._revoke_lbl.setWordWrap(True)
         self._revoke_lbl.setStyleSheet("font-size:11px;color:#888;")
@@ -295,7 +430,6 @@ class ModeDialog(QDialog):
         self._cont.setEnabled(False)
         self._cont.clicked.connect(self._confirm)
 
-        # Exit button — closes the whole app (not dismiss to Update mode)
         self._exit_btn = _btn("Exit app")
         self._exit_btn.setToolTip("Close OzoneMaster without selecting a mode")
         self._exit_btn.clicked.connect(self._exit_app)
@@ -306,7 +440,7 @@ class ModeDialog(QDialog):
         foot.addWidget(self._cont)
         root.addLayout(foot)
 
-        # Poll every 1.5s
+        # Poll every 1.5 s so the status labels stay current
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._refresh)
         self._timer.start(1500)
@@ -321,7 +455,6 @@ class ModeDialog(QDialog):
         elevated  = is_elevated()
         tab = self._tabs.currentIndex()
 
-        # Internet labels
         if connected:
             self._inet_lbl.setText("● Internet ON")
             self._inet_lbl.setStyleSheet("font-size:11px;color:#dc3545;")
@@ -337,7 +470,6 @@ class ModeDialog(QDialog):
             self._upd_lbl.setStyleSheet("font-size:11px;color:#dc3545;")
             self._btn_on.setEnabled(True)
 
-        # Admin label
         if elevated:
             self._admin_lbl.setText("✓ Elevated (admin/sudo)")
             self._admin_lbl.setStyleSheet("font-size:11px;color:#1D9E75;")
@@ -345,24 +477,24 @@ class ModeDialog(QDialog):
             self._admin_lbl.setText("✗ Not elevated — restart as admin/sudo")
             self._admin_lbl.setStyleSheet("font-size:11px;color:#dc3545;")
 
-        # Revoke notice for update mode
         if elevated and sys.platform == "win32":
             self._revoke_lbl.setText(
                 "ℹ Windows: Admin token will be software-blocked (OS limitation — "
                 "restart without 'Run as administrator' to fully drop elevation)."
             )
-        elif elevated and sys.platform != "win32":
+        elif elevated:
             self._revoke_lbl.setText(
                 "✓ Linux: Root will be fully dropped (setresuid) when you confirm."
             )
         else:
             self._revoke_lbl.setText("No elevation to revoke.")
 
-        # Hint for main mode
         if tab == 0:
             hints = []
-            if connected: hints.append("Turn off internet using the button above.")
-            if not elevated: hints.append("Restart with admin/sudo privileges.")
+            if connected:
+                hints.append("Turn off internet using the button above.")
+            if not elevated:
+                hints.append("Restart with admin/sudo privileges.")
             self._main_hint.setText("  ".join(hints))
 
         self._update_continue(connected, elevated)
@@ -399,13 +531,13 @@ class ModeDialog(QDialog):
             self._revoke_lbl.setText(
                 f"Auto-enable failed: {msg}\nTurn on Wi-Fi manually."
             )
-        self._btn_on.setText("Enable internet now")
+        self._btn_on.setText("Enable internet")
         self._refresh()
 
     def _confirm(self):
         from src.security.admin import apply_mode
         mode = "main" if self._tabs.currentIndex() == 0 else "update"
-        apply_mode(mode)   # THIS is where privileges are actually set
+        apply_mode(mode)
         self._mode = mode
         self._timer.stop()
         self.accept()
@@ -415,41 +547,51 @@ class ModeDialog(QDialog):
 
     def _exit_app(self):
         """User chose to exit rather than pick a mode."""
-        import sys
         self._timer.stop()
         self._mode = ""
         self.done(QDialog.DialogCode.Rejected)
         sys.exit(0)
 
-    # Cannot silently dismiss — either confirm a mode or exit
+    # Cannot be silently dismissed — either confirm a mode or exit
     def reject(self):
         self._exit_app()
 
-    def closeEvent(self, e):
+    def closeEvent(self, event):
         self._timer.stop()
-        super().closeEvent(e)
+        super().closeEvent(event)
 
 
 # ─────────────────────────────────────────────
 # OS internet helpers
 # ─────────────────────────────────────────────
 
-def _disable_internet_os() -> tuple[bool, str]:
-    def run(cmd):
-        try:
-            r = subprocess.run(cmd, shell=False, capture_output=True, text=True, timeout=15)
-            return r.returncode, r.stderr.strip()
-        except Exception as e:
-            return -1, str(e)
+def _run_cmd(cmd: list[str], timeout: int = 15) -> tuple[int, str]:
+    """Run a subprocess silently. Returns (returncode, stderr)."""
+    try:
+        r = subprocess.run(
+            cmd,
+            shell=False,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            creationflags=_NO_WINDOW,
+        )
+        return r.returncode, r.stderr.strip()
+    except Exception as exc:
+        return -1, str(exc)
 
+
+def _disable_internet_os() -> tuple[bool, str]:
+    """Disable all non-loopback network adapters."""
     if sys.platform == "win32":
-        rc, err = run([
+        rc, err = _run_cmd([
             "powershell", "-NonInteractive", "-Command",
             "Get-NetAdapter | Where-Object {$_.Status -eq 'Up' -and "
-            "$_.Name -notmatch 'Loopback'} | Disable-NetAdapter -Confirm:$false"
+            "$_.Name -notmatch 'Loopback'} | Disable-NetAdapter -Confirm:$false",
         ])
         return rc == 0, err
     else:
+        # Linux / WSL: bring down non-loopback, non-virtual interfaces
         try:
             res = subprocess.run(
                 ["ip", "-o", "link", "show", "up"],
@@ -457,27 +599,25 @@ def _disable_internet_os() -> tuple[bool, str]:
             )
             for line in res.stdout.splitlines():
                 name = line.split(":")[1].strip().split("@")[0]
-                if name not in ("lo",) and not name.startswith(("veth", "docker", "br-")):
-                    subprocess.run(["ip", "link", "set", name, "down"],
-                                   shell=False, capture_output=True, timeout=5)
+                if name not in ("lo",) and not name.startswith(
+                    ("veth", "docker", "br-", "virbr", "tun", "tap")
+                ):
+                    subprocess.run(
+                        ["ip", "link", "set", name, "down"],
+                        shell=False, capture_output=True, timeout=5,
+                    )
             return True, ""
-        except Exception as e:
-            return False, str(e)
+        except Exception as exc:
+            return False, str(exc)
 
 
 def _enable_internet_os() -> tuple[bool, str]:
-    def run(cmd):
-        try:
-            r = subprocess.run(cmd, shell=False, capture_output=True, text=True, timeout=15)
-            return r.returncode, r.stderr.strip()
-        except Exception as e:
-            return -1, str(e)
-
+    """Re-enable all non-loopback network adapters."""
     if sys.platform == "win32":
-        rc, err = run([
+        rc, err = _run_cmd([
             "powershell", "-NonInteractive", "-Command",
             "Get-NetAdapter | Where-Object {$_.Status -eq 'Disabled'} | "
-            "Enable-NetAdapter -Confirm:$false"
+            "Enable-NetAdapter -Confirm:$false",
         ])
         return rc == 0, err
     else:
@@ -490,35 +630,43 @@ def _enable_internet_os() -> tuple[bool, str]:
                 parts = line.split(":")
                 if len(parts) >= 2:
                     name = parts[1].strip().split("@")[0]
-                    if name not in ("lo",) and not name.startswith(("veth", "docker", "br-")):
-                        subprocess.run(["ip", "link", "set", name, "up"],
-                                       shell=False, capture_output=True, timeout=5)
+                    if name not in ("lo",) and not name.startswith(
+                        ("veth", "docker", "br-", "virbr", "tun", "tap")
+                    ):
+                        subprocess.run(
+                            ["ip", "link", "set", name, "up"],
+                            shell=False, capture_output=True, timeout=5,
+                        )
             return True, ""
-        except Exception as e:
-            return False, str(e)
+        except Exception as exc:
+            return False, str(exc)
 
 
 # ═══════════════════════════════════════════════════════════════
-# 3. SETTINGS DIALOG  — changes actually persist to ~/.ozonemaster/settings.json
+# 3. SETTINGS DIALOG
+#    Persists to ~/.ozonemaster/settings.json
+#    Uses Path() everywhere — no Windows-only separators.
 # ═══════════════════════════════════════════════════════════════
 
 SETTINGS_PATH = Path.home() / ".ozonemaster" / "settings.json"
 
+
 def load_settings() -> dict:
     try:
-        return json.loads(SETTINGS_PATH.read_text())
+        return json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
     except Exception:
         return {
-            "auto_detect_envs": True,
+            "auto_detect_envs":  True,
             "auto_shutdown_envs": False,
-            "enable_hyperv": False,
-            "default_mode": "",         # empty = always ask
-            "version": "free",
+            "enable_hyperv":     False,
+            "default_mode":      "",   # empty = always ask
+            "version":           "free",
         }
+
 
 def save_settings(s: dict):
     SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    SETTINGS_PATH.write_text(json.dumps(s, indent=2))
+    SETTINGS_PATH.write_text(json.dumps(s, indent=2), encoding="utf-8")
 
 
 class SettingsDialog(QDialog):
@@ -542,28 +690,27 @@ class SettingsDialog(QDialog):
         )
         pl = QVBoxLayout(priv)
 
-        # Show current actual state
         from src.security.admin import is_elevated, PrivilegeState
-        elevated = is_elevated()
-        mode = PrivilegeState.mode()
+        elevated   = is_elevated()
+        mode       = PrivilegeState.mode()
         admin_active = PrivilegeState.admin_allowed()
 
         pl.addWidget(_status(
             f"OS elevation: {'✓ Elevated (admin/sudo)' if elevated else '✗ Not elevated'}",
-            ok=elevated
+            ok=elevated,
         ))
         pl.addWidget(_status(
             f"Mode: {mode if mode != 'none' else 'not set'}",
-            ok=(mode == "main")
+            ok=(mode == "main"),
         ))
         pl.addWidget(_status(
             f"Admin flag: {'✓ Allowed' if admin_active else '✗ Revoked'}",
-            ok=admin_active
+            ok=admin_active,
         ))
 
         if sys.platform == "win32" and elevated and not admin_active:
             pl.addWidget(_body(
-                "ℹ Windows: OS token is elevated but mode has revoked the admin flag. "
+                "ℹ Windows: OS token is elevated but mode has revoked the admin flag.  "
                 "Restart without 'Run as administrator' to fully drop elevation."
             ))
 
@@ -573,12 +720,20 @@ class SettingsDialog(QDialog):
         env = QGroupBox("Virtual environments")
         env.setStyleSheet(priv.styleSheet())
         el = QVBoxLayout(env)
-        self._chk_detect = QCheckBox("Auto-detect WSL / Docker / VMware / VirtualBox")
+        self._chk_detect = QCheckBox(
+            "Auto-detect WSL / Docker / VMware / VirtualBox"
+        )
         self._chk_detect.setChecked(self._cfg.get("auto_detect_envs", True))
-        self._chk_shutdown = QCheckBox("Auto-shutdown detected environments before scan")
+        self._chk_shutdown = QCheckBox(
+            "Auto-shutdown detected environments before scan"
+        )
         self._chk_shutdown.setChecked(self._cfg.get("auto_shutdown_envs", False))
-        self._chk_hyperv = QCheckBox("Enable Hyper-V (Windows — requires reboot)")
+        self._chk_hyperv = QCheckBox(
+            "Enable Hyper-V (Windows — requires reboot)"
+        )
         self._chk_hyperv.setChecked(self._cfg.get("enable_hyperv", False))
+        # Hyper-V only relevant on Windows
+        self._chk_hyperv.setVisible(sys.platform == "win32")
         el.addWidget(self._chk_detect)
         el.addWidget(self._chk_shutdown)
         el.addWidget(self._chk_hyperv)
@@ -593,10 +748,11 @@ class SettingsDialog(QDialog):
         self._combo_mode.setCurrentIndex(
             default_map.get(self._cfg.get("default_mode", ""), 0)
         )
-        dm_row.addWidget(self._combo_mode); dm_row.addStretch()
+        dm_row.addWidget(self._combo_mode)
+        dm_row.addStretch()
         root.addLayout(dm_row)
 
-        # ── Version / Pro trial ───────────────────────────────
+        # ── Version / Pro ─────────────────────────────────────
         ver_grp = QGroupBox("Version")
         ver_grp.setStyleSheet(priv.styleSheet())
         vl = QVBoxLayout(ver_grp)
@@ -604,23 +760,29 @@ class SettingsDialog(QDialog):
         current_version = self._cfg.get("version", "free")
         self._is_pro_now = current_version == "pro"
 
-        ver_lbl = _status(
-            f"Current version: {'✓ Pro — all formats unlocked' if self._is_pro_now else 'Free — .vhd / .vhdx / WSL / Docker only'}",
-            ok=self._is_pro_now
-        )
-        vl.addWidget(ver_lbl)
+        vl.addWidget(_status(
+            f"Current version: "
+            f"{'✓ Pro — all formats unlocked' if self._is_pro_now else 'Free — .vhd / .vhdx / WSL / Docker only'}",
+            ok=self._is_pro_now,
+        ))
 
         if not self._is_pro_now:
             vl.addWidget(_body(
                 "Pro unlocks: .vmdk (VMware), .vdi (VirtualBox), .qcow2 (QEMU/KVM)\n"
                 "Enable trial mode below to test Pro features."
             ))
-            self._chk_pro_trial = QCheckBox("🧪  Enable Pro trial (for testing — all formats unlocked)")
+            self._chk_pro_trial = QCheckBox(
+                "🧪  Enable Pro trial (for testing — all formats unlocked)"
+            )
             self._chk_pro_trial.setChecked(False)
-            self._chk_pro_trial.setStyleSheet("color:#E59F00;font-size:12px;font-weight:500;")
+            self._chk_pro_trial.setStyleSheet(
+                "color:#E59F00;font-size:12px;font-weight:500;"
+            )
             vl.addWidget(self._chk_pro_trial)
         else:
-            vl.addWidget(_body("Pro features active — .vmdk / .vdi / .qcow2 scan and optimize enabled."))
+            vl.addWidget(_body(
+                "Pro features active — .vmdk / .vdi / .qcow2 scan and optimize enabled."
+            ))
             self._chk_pro_trial = QCheckBox("Disable Pro (revert to Free)")
             self._chk_pro_trial.setChecked(False)
             vl.addWidget(self._chk_pro_trial)
@@ -634,7 +796,8 @@ class SettingsDialog(QDialog):
         b_cancel.clicked.connect(self.reject)
         b_save = _btn("Save & restart features", primary=True)
         b_save.clicked.connect(self._save)
-        row.addWidget(b_cancel); row.addWidget(b_save)
+        row.addWidget(b_cancel)
+        row.addWidget(b_save)
         root.addLayout(row)
 
     def _save(self):
@@ -644,32 +807,31 @@ class SettingsDialog(QDialog):
         mode_map = {0: "", 1: "main", 2: "update"}
         self._cfg["auto_detect_envs"]   = self._chk_detect.isChecked()
         self._cfg["auto_shutdown_envs"] = self._chk_shutdown.isChecked()
-        self._cfg["enable_hyperv"]      = self._chk_hyperv.isChecked()
-        self._cfg["default_mode"]       = mode_map[self._combo_mode.currentIndex()]
+        self._cfg["enable_hyperv"]      = (
+            self._chk_hyperv.isChecked() if sys.platform == "win32" else False
+        )
+        self._cfg["default_mode"] = mode_map[self._combo_mode.currentIndex()]
 
-        # Pro trial toggle
         trial_checked = self._chk_pro_trial.isChecked()
         old_version   = self._cfg.get("version", "free")
 
         if self._is_pro_now:
-            # Currently Pro — revert if unchecked
             self._cfg["version"] = "free" if trial_checked else "pro"
         else:
-            # Currently Free — enable Pro if checked
             self._cfg["version"] = "pro" if trial_checked else "free"
 
         new_version = self._cfg["version"]
         save_settings(self._cfg)
 
-        # Apply Hyper-V if checked and in Main mode
-        if self._chk_hyperv.isChecked():
+        # Apply Hyper-V only on Windows in Main mode
+        if sys.platform == "win32" and self._chk_hyperv.isChecked():
             from src.security.admin import enable_hyperv, require_admin
             if require_admin():
                 enable_hyperv()
 
         if new_version != old_version:
             log.ok(
-                f"Version changed: {old_version.upper()} → {new_version.upper()}. "
+                f"Version changed: {old_version.upper()} → {new_version.upper()}.  "
                 f"{'Pro formats (.vmdk/.vdi/.qcow2) now UNLOCKED.' if new_version == 'pro' else 'Reverted to Free.'}"
             )
             from PySide6.QtWidgets import QMessageBox
@@ -686,7 +848,7 @@ class SettingsDialog(QDialog):
 
 
 # ═══════════════════════════════════════════════════════════════
-# 4. Remaining dialogs (unchanged logic)
+# 4. REMAINING DIALOGS (unchanged logic, Linux-compatible)
 # ═══════════════════════════════════════════════════════════════
 
 class OptimizeWarningDialog(QDialog):
@@ -695,7 +857,8 @@ class OptimizeWarningDialog(QDialog):
         self.setWindowTitle("Start optimization")
         self.setMinimumWidth(380)
         root = QVBoxLayout(self)
-        root.setContentsMargins(28, 28, 28, 20); root.setSpacing(12)
+        root.setContentsMargins(28, 28, 28, 20)
+        root.setSpacing(12)
         root.addWidget(_h("⚡  Start optimization?"))
         names = "\n  • ".join(disk_names)
         root.addWidget(_body(
@@ -704,9 +867,14 @@ class OptimizeWarningDialog(QDialog):
             "Interrupting may corrupt your virtual disk files.\n"
             "Do NOT close the application until complete."
         ))
-        row = QHBoxLayout(); row.addStretch()
-        bc = _btn("Cancel"); bc.clicked.connect(self.reject); row.addWidget(bc)
-        bp = _btn("Proceed", danger=True); bp.clicked.connect(self.accept); row.addWidget(bp)
+        row = QHBoxLayout()
+        row.addStretch()
+        bc = _btn("Cancel")
+        bc.clicked.connect(self.reject)
+        row.addWidget(bc)
+        bp = _btn("Proceed", danger=True)
+        bp.clicked.connect(self.accept)
+        row.addWidget(bp)
         root.addLayout(row)
 
 
@@ -716,59 +884,67 @@ class EnvShutdownDialog(QDialog):
         self.setWindowTitle("Running environments detected")
         self.setMinimumWidth(380)
         root = QVBoxLayout(self)
-        root.setContentsMargins(28, 28, 28, 20); root.setSpacing(12)
+        root.setContentsMargins(28, 28, 28, 20)
+        root.setSpacing(12)
         root.addWidget(_h("⚠  Active environments detected"))
         root.addWidget(_body(
             f"Running: {', '.join(envs)}\n\n"
             "Optimizing while these are active may corrupt their disk files.\n"
             "Save your work before proceeding."
         ))
-        row = QHBoxLayout(); row.addStretch()
-        bc = _btn("Cancel"); bc.clicked.connect(self.reject); row.addWidget(bc)
+        row = QHBoxLayout()
+        row.addStretch()
+        bc = _btn("Cancel")
+        bc.clicked.connect(self.reject)
+        row.addWidget(bc)
         bp = _btn("Shut down and continue", primary=True)
-        bp.clicked.connect(self.accept); row.addWidget(bp)
+        bp.clicked.connect(self.accept)
+        row.addWidget(bp)
         root.addLayout(row)
 
 
 class ScheduleDialog(QDialog):
     """
-    Schedule dialog with:
-    - Frequency: daily / weekly / monthly / custom date+time
-    - Specific date picker (QDateEdit) and time picker (QTimeEdit)
-    - Auto-optimize toggle
-    - Reminder toggle
-    - Settings persisted to ~/.ozonemaster/settings.json
+    Schedule dialog — persists frequency, time, date, and options to
+    ~/.ozonemaster/settings.json.  Uses pathlib.Path throughout so it
+    works identically on Windows and Linux/WSL.
     """
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Scheduled triggers")
         self.setMinimumWidth(420)
-        from PySide6.QtWidgets import QDateEdit, QTimeEdit, QStackedWidget
+        from PySide6.QtWidgets import QDateEdit, QTimeEdit
         from PySide6.QtCore import QDate, QTime
 
-        cfg = load_settings()
+        cfg   = load_settings()
         sched = cfg.get("schedule", {})
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(28, 28, 28, 20); root.setSpacing(14)
+        root.setContentsMargins(28, 28, 28, 20)
+        root.setSpacing(14)
         root.addWidget(_h("⏱  Scheduled triggers"))
         root.addWidget(_divider())
 
-        # ── Frequency ──────────────────────────────────────────
+        # Frequency
         root.addWidget(_body("How often should OzoneMaster auto-scan?"))
-
         freq_row = QHBoxLayout()
         freq_lbl = QLabel("Frequency:")
         freq_lbl.setStyleSheet("font-size:12px;color:#c0c0bc;")
         self._freq = QComboBox()
-        self._freq.addItems(["Disabled", "Daily", "Weekly", "Monthly", "Custom date"])
+        self._freq.addItems(
+            ["Disabled", "Daily", "Weekly", "Monthly", "Custom date"]
+        )
         saved_freq = sched.get("frequency", "Disabled")
-        idx = {"Disabled":0,"Daily":1,"Weekly":2,"Monthly":3,"Custom date":4}.get(saved_freq, 0)
+        idx = {"Disabled": 0, "Daily": 1, "Weekly": 2,
+               "Monthly": 3, "Custom date": 4}.get(saved_freq, 0)
         self._freq.setCurrentIndex(idx)
-        freq_row.addWidget(freq_lbl); freq_row.addWidget(self._freq); freq_row.addStretch()
+        freq_row.addWidget(freq_lbl)
+        freq_row.addWidget(self._freq)
+        freq_row.addStretch()
         root.addLayout(freq_row)
 
-        # ── Time ───────────────────────────────────────────────
+        # Time
         time_row = QHBoxLayout()
         time_lbl = QLabel("Run at time:")
         time_lbl.setStyleSheet("font-size:12px;color:#c0c0bc;")
@@ -776,13 +952,15 @@ class ScheduleDialog(QDialog):
         self._time_edit.setDisplayFormat("HH:mm")
         saved_time = sched.get("time", "02:00")
         self._time_edit.setTime(QTime.fromString(saved_time, "HH:mm"))
-        time_row.addWidget(time_lbl); time_row.addWidget(self._time_edit); time_row.addStretch()
+        time_row.addWidget(time_lbl)
+        time_row.addWidget(self._time_edit)
+        time_row.addStretch()
         root.addLayout(time_row)
 
-        # ── Custom date (shown only when "Custom date" selected) ──
+        # Custom date (visible only when "Custom date" selected)
         self._date_widget = QWidget()
         dl = QHBoxLayout(self._date_widget)
-        dl.setContentsMargins(0,0,0,0)
+        dl.setContentsMargins(0, 0, 0, 0)
         date_lbl = QLabel("Run on date:")
         date_lbl.setStyleSheet("font-size:12px;color:#c0c0bc;")
         self._date_edit = QDateEdit()
@@ -794,7 +972,9 @@ class ScheduleDialog(QDialog):
             self._date_edit.setDate(QDate.fromString(saved_date, "dd/MM/yyyy"))
         else:
             self._date_edit.setDate(QDate.currentDate().addDays(7))
-        dl.addWidget(date_lbl); dl.addWidget(self._date_edit); dl.addStretch()
+        dl.addWidget(date_lbl)
+        dl.addWidget(self._date_edit)
+        dl.addStretch()
         self._date_widget.setVisible(idx == 4)
         root.addWidget(self._date_widget)
 
@@ -804,15 +984,17 @@ class ScheduleDialog(QDialog):
 
         root.addWidget(_divider())
 
-        # ── Options ────────────────────────────────────────────
+        # Options
         self._chk_auto = QCheckBox("Auto-optimize after scheduled scan")
         self._chk_auto.setChecked(sched.get("auto_optimize", False))
-        self._chk_remind = QCheckBox("Show reminder notification before running")
+        self._chk_remind = QCheckBox(
+            "Show reminder notification before running"
+        )
         self._chk_remind.setChecked(sched.get("reminder", True))
         root.addWidget(self._chk_auto)
         root.addWidget(self._chk_remind)
 
-        # ── Next run display ───────────────────────────────────
+        # Next run display
         self._next_lbl = QLabel("")
         self._next_lbl.setStyleSheet("font-size:11px;color:#1D9E75;")
         root.addWidget(self._next_lbl)
@@ -821,13 +1003,18 @@ class ScheduleDialog(QDialog):
         self._date_edit.dateChanged.connect(lambda _: self._update_next_run())
         self._time_edit.timeChanged.connect(lambda _: self._update_next_run())
 
-        row = QHBoxLayout(); row.addStretch()
-        bc = _btn("Cancel"); bc.clicked.connect(self.reject); row.addWidget(bc)
-        bs = _btn("Save", primary=True); bs.clicked.connect(self._save); row.addWidget(bs)
+        row = QHBoxLayout()
+        row.addStretch()
+        bc = _btn("Cancel")
+        bc.clicked.connect(self.reject)
+        row.addWidget(bc)
+        bs = _btn("Save", primary=True)
+        bs.clicked.connect(self._save)
+        row.addWidget(bs)
         root.addLayout(row)
 
     def _update_next_run(self):
-        from PySide6.QtCore import QDate, QDateTime
+        from PySide6.QtCore import QDate
         freq_txt = self._freq.currentText()
         if freq_txt == "Disabled":
             self._next_lbl.setText("Scheduling disabled")
@@ -850,15 +1037,16 @@ class ScheduleDialog(QDialog):
     def _save(self):
         cfg = load_settings()
         cfg["schedule"] = {
-            "frequency":   self._freq.currentText(),
-            "time":        self._time_edit.time().toString("HH:mm"),
-            "custom_date": self._date_edit.date().toString("dd/MM/yyyy"),
+            "frequency":     self._freq.currentText(),
+            "time":          self._time_edit.time().toString("HH:mm"),
+            "custom_date":   self._date_edit.date().toString("dd/MM/yyyy"),
             "auto_optimize": self._chk_auto.isChecked(),
             "reminder":      self._chk_remind.isChecked(),
         }
         save_settings(cfg)
         from src.core.logger import OzoneLogger
         OzoneLogger.get().ok(
-            f"Schedule saved: {cfg['schedule']['frequency']} at {cfg['schedule']['time']}"
+            f"Schedule saved: {cfg['schedule']['frequency']} "
+            f"at {cfg['schedule']['time']}"
         )
         self.accept()

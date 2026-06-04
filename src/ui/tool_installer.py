@@ -240,6 +240,9 @@ class InstallWorker(QThread):
         self.signals = InstallSignals()
 
     def run(self):
+        # Suppress console window on Windows so no CMD/PowerShell pops up
+        flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+
         for cmd in self.cmds:
             self.signals.output.emit(f"$ {' '.join(cmd)}")
             try:
@@ -249,6 +252,7 @@ class InstallWorker(QThread):
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     text=True,
+                    creationflags=flags,
                 )
                 for line in proc.stdout:
                     self.signals.output.emit(line.rstrip())

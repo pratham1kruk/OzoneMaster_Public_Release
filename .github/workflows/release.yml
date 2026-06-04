@@ -1,0 +1,299 @@
+name: Release
+
+# ================================================================
+# Triggered by pushing a version tag:
+#   git tag v1.0.0
+#   git push origin v1.0.0
+#
+# Required GitHub Secrets (repo Settings → Secrets → Actions):
+#   OZONE_VERIFY_URL          https://your-project.vercel.app/api/verify
+#   OZONE_WEBSITE_URL         https://your-project.vercel.app
+#   OZONE_GITHUB_RELEASE_URL  https://github.com/you/OzoneMaster/releases/latest
+# ================================================================
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+jobs:
+  # ==============================================================
+  # JOB 1 — Windows: PyInstaller + NSIS → .exe
+  # ==============================================================
+  build-windows:
+    name: Windows build
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python deps
+        run: pip install pyinstaller PySide6 psutil cryptography pyotp qrcode pillow
+
+      - name: Read version
+        id: ver
+        shell: python
+        run: |
+          import re, os
+          text = open("src/version.py").read()
+          ver  = re.search(r'APP_VERSION\s*=\s*"([^"]+)"', text).group(1)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"version={ver}\n")
+          print(f"Version: {ver}")
+
+      - name: PyInstaller build
+        shell: pwsh
+        run: |
+          pyinstaller `
+            --onedir `
+            --name OzoneMaster `
+            --icon assets\icons\ozonemaster.ico `
+            --uac-admin `
+            --windowed `
+            --noconfirm `
+            --add-data "assets;assets" `
+            --add-data "src;src" `
+            --add-data "ozonemaster_icon.svg;." `
+            --hidden-import "PySide6.QtSvg" `
+            --hidden-import "PySide6.QtSvgWidgets" `
+            --hidden-import "PySide6.QtPrintSupport" `
+            --hidden-import "cryptography" `
+            --hidden-import "pyotp" `
+            --hidden-import "qrcode" `
+            --hidden-import "psutil" `
+            main.py
+
+      - name: Install NSIS
+        run: choco install nsis --no-progress -y
+
+      - name: Build NSIS installer
+        shell: pwsh
+        env:
+          VERIFY_URL:     ${{ secrets.OZONE_VERIFY_URL }}
+          WEBSITE_URL:    ${{ secrets.OZONE_WEBSITE_URL }}
+          GITHUB_REL_URL: ${{ secrets.OZONE_GITHUB_RELEASE_URL }}
+        run: |
+          $ver = "${{ steps.ver.outputs.version }}"
+          makensis `
+            /DVERSION=$ver `
+            /DVERIFY_URL=$env:VERIFY_URL `
+            /DWEBSITE_URL=$env:WEBSITE_URL `
+            /DGITHUB_RELEASE_URL=$env:GITHUB_REL_URL `
+            installer\windows\ozone_installer.nsi
+
+      - name: SHA-256
+        id: sha
+        shell: pwsh
+        run: |
+          $ver  = "${{ steps.ver.outputs.version }}"
+          $hash = (Get-FileHash "OzoneMaster-v${ver}-setup.exe" -Algorithm SHA256).Hash.ToLower()
+          "sha256=$hash" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: win-setup
+          path: OzoneMaster-v${{ steps.ver.outputs.version }}-setup.exe
+          retention-days: 1
+
+      - name: Save SHA
+        shell: pwsh
+        run: "${{ steps.sha.outputs.sha256 }}" | Out-File win_sha256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: win-sha
+          path: win_sha256.txt
+          retention-days: 1
+
+  # ==============================================================
+  # JOB 2 — Linux: PyInstaller + tar.gz + .deb
+  # ==============================================================
+  build-linux:
+    name: Linux build
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: System deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1 libglib2.0-0 libxcb-cursor0 dpkg
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python deps
+        run: pip install pyinstaller PySide6 psutil cryptography pyotp qrcode pillow
+
+      - name: Read version
+        id: ver
+        run: |
+          ver=$(python3 -c "
+          import re, pathlib
+          t = pathlib.Path('src/version.py').read_text()
+          print(re.search(r'APP_VERSION\s*=\s*\"([^\"]+)\"', t).group(1))
+          ")
+          echo "version=${ver}" >> $GITHUB_OUTPUT
+          echo "Version: ${ver}"
+
+      - name: PyInstaller build
+        run: |
+          pyinstaller \
+            --onedir \
+            --name OzoneMaster \
+            --icon assets/icons/ozonemaster.png \
+            --windowed \
+            --noconfirm \
+            --add-data "assets:assets" \
+            --add-data "src:src" \
+            --add-data "ozonemaster_icon.svg:." \
+            --hidden-import "PySide6.QtSvg" \
+            --hidden-import "PySide6.QtSvgWidgets" \
+            --hidden-import "PySide6.QtPrintSupport" \
+            --hidden-import "cryptography" \
+            --hidden-import "pyotp" \
+            --hidden-import "qrcode" \
+            --hidden-import "psutil" \
+            main.py
+
+      - name: Build tar.gz + .deb
+        env:
+          OZONE_VERIFY_URL:         ${{ secrets.OZONE_VERIFY_URL }}
+          OZONE_WEBSITE_URL:        ${{ secrets.OZONE_WEBSITE_URL }}
+          OZONE_GITHUB_RELEASE_URL: ${{ secrets.OZONE_GITHUB_RELEASE_URL }}
+        run: bash installer/linux/build_linux_installer.sh
+
+      - name: SHA-256 checksums
+        id: sha
+        run: |
+          ver="${{ steps.ver.outputs.version }}"
+          tsha=$(sha256sum "dist/OzoneMaster-v${ver}-linux.tar.gz" | awk '{print $1}')
+          dsha=$(sha256sum "dist/OzoneMaster-v${ver}-amd64.deb"    | awk '{print $1}')
+          echo "tar_sha=${tsha}" >> $GITHUB_OUTPUT
+          echo "deb_sha=${dsha}" >> $GITHUB_OUTPUT
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: |
+            dist/OzoneMaster-v${{ steps.ver.outputs.version }}-linux.tar.gz
+            dist/OzoneMaster-v${{ steps.ver.outputs.version }}-amd64.deb
+          retention-days: 1
+
+      - name: Save SHAs
+        run: |
+          echo "${{ steps.sha.outputs.tar_sha }}" > linux_tar_sha256.txt
+          echo "${{ steps.sha.outputs.deb_sha }}" > linux_deb_sha256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-sha
+          path: |
+            linux_tar_sha256.txt
+            linux_deb_sha256.txt
+          retention-days: 1
+
+  # ==============================================================
+  # JOB 3 — Create GitHub Release
+  # ==============================================================
+  release:
+    name: Create release
+    needs: [build-windows, build-linux]
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version
+        id: ver
+        run: |
+          ver=$(python3 -c "
+          import re, pathlib
+          t = pathlib.Path('src/version.py').read_text()
+          print(re.search(r'APP_VERSION\s*=\s*\"([^\"]+)\"', t).group(1))
+          ")
+          echo "version=${ver}" >> $GITHUB_OUTPUT
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: _assets/
+
+      - name: Read checksums
+        id: sums
+        run: |
+          win=$(cat _assets/win-sha/win_sha256.txt          | tr -d '[:space:]')
+          tar=$(cat _assets/linux-sha/linux_tar_sha256.txt  | tr -d '[:space:]')
+          deb=$(cat _assets/linux-sha/linux_deb_sha256.txt  | tr -d '[:space:]')
+          echo "win=${win}" >> $GITHUB_OUTPUT
+          echo "tar=${tar}" >> $GITHUB_OUTPUT
+          echo "deb=${deb}" >> $GITHUB_OUTPUT
+
+      - name: Build release notes
+        run: |
+          VER="${{ steps.ver.outputs.version }}"
+          WIN="${{ steps.sums.outputs.win }}"
+          TAR="${{ steps.sums.outputs.tar }}"
+          DEB="${{ steps.sums.outputs.deb }}"
+
+          NOTES=$(awk '/^## /{n++} n==1{print} n==2{exit}' CHANGELOG.md | tail -n +2)
+
+          cat > release_body.md << BODY
+          ${NOTES}
+
+          ---
+
+          ### Downloads
+
+          | File | Platform | SHA-256 |
+          |------|----------|---------|
+          | \`OzoneMaster-v${VER}-setup.exe\` | Windows 10+ x64 | \`${WIN}\` |
+          | \`OzoneMaster-v${VER}-linux.tar.gz\` | Linux (any distro) | \`${TAR}\` |
+          | \`OzoneMaster-v${VER}-amd64.deb\` | Debian / Ubuntu | \`${DEB}\` |
+
+          ---
+
+          ### Install
+
+          **Windows**
+          Run \`OzoneMaster-v${VER}-setup.exe\` — UAC prompt is expected (disk compaction requires admin).
+
+          **Linux — any distro**
+          \`\`\`bash
+          tar -xzf OzoneMaster-v${VER}-linux.tar.gz
+          sudo bash OzoneMaster-v${VER}-linux/install.sh
+          \`\`\`
+
+          **Debian / Ubuntu**
+          \`\`\`bash
+          sudo dpkg -i OzoneMaster-v${VER}-amd64.deb
+          sudo apt-get install -f
+          \`\`\`
+
+          ---
+
+          > **Your data is safe.** Credentials, Pro token, and history live in \`~/.ozonemaster/\` (\`%APPDATA%\\OzoneMaster\` on Windows) and are **never touched** by the installer, updater, or uninstaller.
+          BODY
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name:   v${{ steps.ver.outputs.version }}
+          name:       OzoneMaster v${{ steps.ver.outputs.version }}
+          body_path:  release_body.md
+          draft:      false
+          prerelease: false
+          files: |
+            _assets/win-setup/OzoneMaster-v${{ steps.ver.outputs.version }}-setup.exe
+            _assets/linux-packages/OzoneMaster-v${{ steps.ver.outputs.version }}-linux.tar.gz
+            _assets/linux-packages/OzoneMaster-v${{ steps.ver.outputs.version }}-amd64.deb

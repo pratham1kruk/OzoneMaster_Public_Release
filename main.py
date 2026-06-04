@@ -1,6 +1,11 @@
 """main.py — OzoneMaster entry point.
 
 shell=False enforced everywhere — no shell string execution.
+
+Fixes applied (2026-05-30):
+  • Icon loading: resolves SVG and ICO via PyInstaller _MEIPASS + project root
+    fallback chain so the top-left window icon is always visible.
+  • Linux / WSL path compatibility: no Windows-only assumptions at import time.
 """
 
 import sys
@@ -8,10 +13,57 @@ import os
 from pathlib import Path
 
 
+# ─────────────────────────────────────────────────────────────────────
+# Icon resolution — called before QApplication to locate the file,
+# but QIcon is created after QApplication exists.
+# ─────────────────────────────────────────────────────────────────────
+
+def _resolve_icon() -> Path | None:
+    """
+    Return the best available icon path, or None if nothing is found.
+
+    Search order (first match wins):
+      1. PyInstaller bundle root (_MEIPASS)         — SVG preferred, then ICO
+      2. Project root next to main.py               — SVG preferred, then ICO
+      3. assets/icons/ relative to project root     — ICO
+    """
+    # PyInstaller bundles assets relative to _MEIPASS
+    bundle = Path(getattr(sys, "_MEIPASS", ""))
+
+    candidates: list[Path] = []
+
+    if bundle.exists():
+        candidates += [
+            bundle / "ozonemaster_icon.svg",
+            bundle / "assets" / "icons" / "ozonemaster.ico",
+        ]
+
+    # Project root (running from source or as installed package)
+    root = Path(__file__).parent.resolve()
+    candidates += [
+        root / "ozonemaster_icon.svg",
+        root / "assets" / "icons" / "ozonemaster.ico",
+        root / "assets" / "icons" / "ozonemaster.png",   # Linux fallback
+    ]
+
+    for p in candidates:
+        if p.exists():
+            return p
+
+    return None
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Privilege helpers
+# ─────────────────────────────────────────────────────────────────────
+
 def _check_privileges() -> bool:
     if sys.platform == "win32":
         import ctypes
-        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        try:
+            return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        except Exception:
+            return False
     return os.geteuid() == 0
 
 
@@ -25,6 +77,10 @@ def _relaunch_as_admin():
     else:
         os.execvp("sudo", ["sudo", sys.executable] + sys.argv)
 
+
+# ─────────────────────────────────────────────────────────────────────
+# Entry point
+# ─────────────────────────────────────────────────────────────────────
 
 def main():
     import argparse
@@ -60,34 +116,54 @@ def main():
             _relaunch_as_admin()
         sys.exit(1)
 
+    # ── Resolve icon path before QApplication (path search only) ──
+    icon_path = _resolve_icon()
+
     # ── Qt application ─────────────────────────────────────────
+    # QApplication MUST be created before any PySide6 widget imports.
     from PySide6.QtWidgets import QApplication
-    from src.ui.theme import apply_theme
-    from src.ui.dialogs import load_settings, save_settings
 
     app = QApplication(sys.argv)
     app.setApplicationName("OzoneMaster")
-    app.setApplicationVersion("1.0.0")
+
+    from src.version import APP_VERSION
+    app.setApplicationVersion(APP_VERSION)
     app.setOrganizationName("OzoneMaster")
+
+    # ── Apply icon ─────────────────────────────────────────────
+    # Must happen after QApplication is created.
+    # SVG works on Linux natively; on Windows PySide6 renders SVG via QtSvg.
+    # ICO is the reliable Windows fallback — both are tried above.
+    if icon_path:
+        from PySide6.QtGui import QIcon
+        icon = QIcon(str(icon_path))
+        if not icon.isNull():
+            app.setWindowIcon(icon)
+        else:
+            # SVG may fail on minimal Windows builds without QtSvg — try ICO
+            root = Path(__file__).parent.resolve()
+            ico  = root / "assets" / "icons" / "ozonemaster.ico"
+            if ico.exists():
+                app.setWindowIcon(QIcon(str(ico)))
+
+    # Safe to import now — QApplication exists
+    from src.ui.theme import apply_theme
+    from src.ui.dialogs import load_settings, save_settings
 
     apply_theme(app)
 
-    # ── App icon ───────────────────────────────────────────────
-    from PySide6.QtGui import QIcon
-    from PySide6.QtCore import QDir
-    import sys as _sys
-    # Icon is next to main.py in the project root — works both in dev and PyInstaller
-    _icon_path = str(Path(__file__).parent / "ozonemaster_icon.svg")
-    if Path(_icon_path).exists():
-        app.setWindowIcon(QIcon(_icon_path))
-
-    # ── Apply --pro flag ───────────────────────────────────────
+    # ── Sync Pro tier from cached JWT token ───────────────────
+    from src.security.pro_auth import get_cached_tier
     if force_pro:
         cfg = load_settings()
-        if cfg.get("version") != "pro":
-            cfg["version"] = "pro"
+        cfg["version"] = "pro"
+        save_settings(cfg)
+    else:
+        real_tier = get_cached_tier()
+        cfg = load_settings()
+        if cfg.get("version") != real_tier:
+            cfg["version"] = real_tier
             save_settings(cfg)
-            print("[OzoneMaster] Pro tier enabled — .vmdk/.vdi/.qcow2 unlocked")
 
     # ── Init history DB + session ──────────────────────────────
     from src.core.history import init_db, start_session
@@ -101,9 +177,6 @@ def main():
     SetupWizard.run_if_needed()
 
     # ── Main window ────────────────────────────────────────────
-    # The splash overlay is created inside MainWindow.__init__
-    # and starts automatically on first window show.
-    # It calls run_startup_sequence() (login + mode) when done.
     from src.ui.main_window import MainWindow
     window = MainWindow()
     window.show()

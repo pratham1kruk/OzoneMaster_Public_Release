@@ -25,6 +25,7 @@ from src.security.admin import (
 )
 from src.security.network import NetworkMonitor
 from src.utils.platform import is_windows, is_linux, is_admin
+from src.version import APP_VERSION
 
 APP_VERSION = "1.0.0"
 
@@ -405,6 +406,9 @@ class MainWindow(QMainWindow):
             self._prompt_mode()
             return
         self._apply_mode_ui()
+        # If user chose Update mode at launch, trigger pro + update checks
+        if self._mode == "update":
+            self._on_entered_update_mode()
 
     # ─────────────────────────────────────────────────────────
     # Mode UI enforcement
@@ -507,8 +511,14 @@ class MainWindow(QMainWindow):
         settings.addAction("Preferences", self._show_settings)
         settings.addAction("Switch mode", self._switch_mode)
         settings.addSeparator()
-        if not self._is_pro:
-            settings.addAction("Upgrade to Pro →")
+        if self._is_pro:
+            act_pro = QAction("⭐ Pro Account…", self)
+            act_pro.triggered.connect(self._show_pro_dialog)
+            settings.addAction(act_pro)
+        else:
+            act_upgrade = QAction("⭐ Upgrade to Pro…", self)
+            act_upgrade.triggered.connect(self._show_pro_dialog)
+            settings.addAction(act_upgrade)
         mb.addMenu(settings)
 
     # ─────────────────────────────────────────────────────────
@@ -801,11 +811,31 @@ class MainWindow(QMainWindow):
         apply_mode("update")
         self._mode = "update"
         self._apply_mode_ui()
-        QMessageBox.information(
-            self, "Update mode active",
-            "Internet is now enabled and admin has been revoked.\n"
-            "Switch back to Main mode when done."
-        )
+        self._on_entered_update_mode()
+
+    def _on_entered_update_mode(self):
+        """Called every time the app enters Update mode."""
+        from src.update.update_dialog import run_pro_check, run_update_check
+        from src.ui.dialogs import load_settings, save_settings
+
+        # 1. Pro check (shows dialog only if token missing / expiring)
+        tier = run_pro_check(parent=self)
+
+        # 2. Sync tier into settings so validator and BrowserPanel see it
+        cfg = load_settings()
+        if cfg.get("version") != tier:
+            cfg["version"] = tier
+            save_settings(cfg)
+            self._is_pro = (tier == "pro")
+            self._rebuild_browser()
+            self.lbl_version.setText(
+                f"  OzoneMaster v{APP_VERSION} "
+                f"{'Pro' if self._is_pro else 'Free'}  "
+            )
+            self._log.ok(f"Tier updated: {tier.upper()}")
+
+        # 3. Update check (silent if no update / no network)
+        run_update_check(parent=self)
 
     def _health_check(self):
         from src.ui.health_dialog import DiskHealthDialog
@@ -830,6 +860,28 @@ class MainWindow(QMainWindow):
     # ─────────────────────────────────────────────────────────
     # Close event
     # ─────────────────────────────────────────────────────────
+
+    def _show_pro_dialog(self):
+        """Open Pro account dialog from Settings menu."""
+        from src.update.update_dialog import ProLoginDialog
+        from src.security.pro_auth import token_expiry_info
+        from src.ui.dialogs import load_settings, save_settings
+
+        _, expiry = token_expiry_info()
+        dlg = ProLoginDialog(parent=self, expired=(expiry is None))
+        dlg.exec()
+        tier = dlg.result_tier
+
+        cfg = load_settings()
+        if cfg.get("version") != tier:
+            cfg["version"] = tier
+            save_settings(cfg)
+            self._is_pro = (tier == "pro")
+            self._rebuild_browser()
+            self.lbl_version.setText(
+                f"  OzoneMaster v{APP_VERSION} "
+                f"{'Pro' if self._is_pro else 'Free'}  "
+            )
 
     def closeEvent(self, event):
         if hasattr(self, "_opt_worker") and self._opt_worker.isRunning():

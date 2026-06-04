@@ -10,9 +10,10 @@ Supported environments:
   - Hyper-V (Windows only)
 
 Design rules:
-  - shell=False on every subprocess call (no string commands)
-  - Emits Qt signals so the UI can react without blocking
-  - All detection is read-only; shutdown requires explicit user confirmation
+  - shell=False on every subprocess call (no string commands).
+  - CREATE_NO_WINDOW on every Windows subprocess call — no CMD/PS flashes.
+  - Emits Qt signals so the UI can react without blocking.
+  - All detection is read-only; shutdown requires explicit user confirmation.
 """
 
 from __future__ import annotations
@@ -27,6 +28,13 @@ from PySide6.QtCore import QObject, Signal, QThread
 
 from src.utils.platform import is_windows, is_linux
 from src.core.logger import OzoneLogger
+
+
+# ─────────────────────────────────────────────
+# Windows no-console flag
+# ─────────────────────────────────────────────
+
+_NO_WINDOW: int = 0x08000000 if sys.platform == "win32" else 0
 
 
 # ─────────────────────────────────────────────
@@ -46,12 +54,12 @@ class EnvKind(Enum):
 class DetectedEnv:
     kind: EnvKind
     running: bool
-    details: str = ""           # e.g. container names, distro names
-    can_shutdown: bool = True   # False if we don't have a shutdown command
+    details: str = ""
+    can_shutdown: bool = True
 
 
 # ─────────────────────────────────────────────
-# Worker thread — runs detection off the UI thread
+# Worker thread
 # ─────────────────────────────────────────────
 
 class DetectorSignals(QObject):
@@ -74,18 +82,22 @@ class EnvDetectorWorker(QThread):
 
 
 # ─────────────────────────────────────────────
-# Detection helpers  (shell=False enforced)
+# Detection helpers  (shell=False, no console window)
 # ─────────────────────────────────────────────
 
 def _run(cmd: list[str], timeout: int = 5) -> tuple[int, str, str]:
-    """Run a command safely (shell=False). Returns (returncode, stdout, stderr)."""
+    """
+    Run a command safely (shell=False, no console window on Windows).
+    Returns (returncode, stdout, stderr).
+    """
     try:
         result = subprocess.run(
             cmd,
-            shell=False,           # NEVER True
+            shell=False,                # NEVER True
             capture_output=True,
             text=True,
             timeout=timeout,
+            creationflags=_NO_WINDOW,   # ← no CMD/PS flash
         )
         return result.returncode, result.stdout.strip(), result.stderr.strip()
     except FileNotFoundError:
@@ -144,7 +156,6 @@ def detect_docker() -> DetectedEnv:
     """Detect running Docker containers."""
     rc, out, err = _run(["docker", "ps", "--format", "{{.Names}}"])
     if rc != 0:
-        # docker not installed or daemon not running
         return DetectedEnv(EnvKind.DOCKER, running=False,
                            details="Docker not available" if "not found" in err else "")
 
@@ -160,7 +171,6 @@ def shutdown_docker() -> tuple[bool, str]:
     """Stop all running Docker containers, then stop the Docker daemon if on Linux."""
     log = OzoneLogger.get()
 
-    # Stop all running containers
     rc, container_ids, _ = _run(["docker", "ps", "-q"])
     if rc == 0 and container_ids:
         ids = container_ids.split()
@@ -168,7 +178,6 @@ def shutdown_docker() -> tuple[bool, str]:
         log.info(f"Stopped {len(ids)} Docker container(s)")
 
     if is_linux():
-        # Stop the Docker service (requires sudo — handled by admin.py)
         rc2, _, err = _run(["systemctl", "stop", "docker"], timeout=15)
         if rc2 != 0:
             return False, f"Docker daemon stop failed: {err}"
@@ -181,22 +190,21 @@ def shutdown_docker() -> tuple[bool, str]:
 _VMWARE_PROCS_WIN = ["vmware.exe", "vmrun.exe", "vmnat.exe", "vmnetdhcp.exe"]
 _VMWARE_PROCS_LIN = ["vmware", "vmrun"]
 
+
 def detect_vmware() -> DetectedEnv:
-    procs = _VMWARE_PROCS_WIN if is_windows() else _VMWARE_PROCS_LIN
+    procs   = _VMWARE_PROCS_WIN if is_windows() else _VMWARE_PROCS_LIN
     running = any(_process_running(p) for p in procs)
 
-    # Try vmrun to list VMs
     rc, out, _ = _run(["vmrun", "list"])
     details = ""
     if rc == 0 and out:
-        lines = [l for l in out.splitlines() if l.strip() and "Total" not in l]
+        lines   = [l for l in out.splitlines() if l.strip() and "Total" not in l]
         details = ", ".join(lines[:3])
 
     return DetectedEnv(EnvKind.VMWARE, running=running, details=details)
 
 
 def shutdown_vmware() -> tuple[bool, str]:
-    """Attempt graceful stop of all running VMware VMs."""
     rc, out, _ = _run(["vmrun", "list"])
     if rc != 0:
         return True, "VMware not detected or no VMs running"
@@ -228,7 +236,6 @@ def detect_vbox() -> DetectedEnv:
 
 
 def shutdown_vbox() -> tuple[bool, str]:
-    """Save state of all running VirtualBox VMs."""
     rc, out, _ = _run(["VBoxManage", "list", "runningvms"])
     if rc != 0 or not out:
         return True, "No running VirtualBox VMs"
@@ -251,7 +258,6 @@ def detect_hyperv() -> DetectedEnv:
     if not is_windows():
         return DetectedEnv(EnvKind.HYPERV, running=False, details="N/A on Linux")
 
-    # Check if Hyper-V feature is enabled
     rc, out, _ = _run([
         "powershell", "-NonInteractive", "-Command",
         "(Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V).State"
@@ -259,7 +265,6 @@ def detect_hyperv() -> DetectedEnv:
 
     enabled = "Enabled" in out
 
-    # List running VMs if Hyper-V is on
     details = ""
     if enabled:
         rc2, vms_out, _ = _run([
@@ -267,7 +272,7 @@ def detect_hyperv() -> DetectedEnv:
             "Get-VM | Where-Object {$_.State -eq 'Running'} | Select-Object -ExpandProperty Name"
         ], timeout=10)
         if rc2 == 0 and vms_out:
-            vms = [v for v in vms_out.splitlines() if v.strip()]
+            vms     = [v for v in vms_out.splitlines() if v.strip()]
             details = ", ".join(vms[:5])
 
     return DetectedEnv(
@@ -279,7 +284,6 @@ def detect_hyperv() -> DetectedEnv:
 
 
 def enable_hyperv() -> tuple[bool, str]:
-    """Enable Hyper-V feature — required for Windows disk optimization."""
     if not is_windows():
         return False, "Hyper-V is Windows-only"
     rc, _, err = _run([
@@ -292,7 +296,6 @@ def enable_hyperv() -> tuple[bool, str]:
 
 
 def shutdown_hyperv_vms() -> tuple[bool, str]:
-    """Save-state all running Hyper-V VMs."""
     if not is_windows():
         return False, "Hyper-V is Windows-only"
     rc, _, err = _run([
@@ -314,10 +317,10 @@ def detect_all() -> list[DetectedEnv]:
     log.info("Detecting virtual environments…")
 
     detectors = [detect_wsl, detect_docker, detect_vmware, detect_vbox, detect_hyperv]
-    results = []
+    results   = []
     for fn in detectors:
         try:
-            env = fn()
+            env   = fn()
             results.append(env)
             state = "running" if env.running else "not running"
             log.info(f"  {env.kind.value}: {state}"
@@ -350,7 +353,7 @@ def shutdown_environment(env: DetectedEnv) -> tuple[bool, str]:
 
 def shutdown_all_running(envs: list[DetectedEnv]) -> dict[str, tuple[bool, str]]:
     """Shut down every running environment. Returns a result map."""
-    log = OzoneLogger.get()
+    log     = OzoneLogger.get()
     results = {}
     for env in running_environments(envs):
         log.warn(f"Shutting down {env.kind.value}…")

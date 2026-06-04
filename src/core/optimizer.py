@@ -1,28 +1,14 @@
 """
-core/optimizer.py — Virtual disk optimization engine.
+core/optimizer.py — Virtual disk optimizer.
 
-Windows VHD/VHDX optimization strategy:
-  IF Hyper-V available → Optimize-VHD (best compression, defrag-aware)
-  ELSE                 → diskpart compact (works on ALL Windows editions incl. Home)
+Windows: Hyper-V (Optimize-VHD) first, diskpart fallback.
+Linux:   qemu-img / VBoxManage / vmware-vdiskmanager.
+All formats: .vhd, .vhdx, .vmdk, .vdi, .qcow2
 
-diskpart compact works for BOTH .vhd and .vhdx — no Hyper-V required.
-The sequence is:
-  select vdisk file="<abs_backslash_path>"
-  attach vdisk readonly
-  compact vdisk
-  detach vdisk
-  exit
-
-Other formats:
-  .vmdk → vmware-vdiskmanager -k  OR  qemu-img convert fallback
-  .vdi  → VBoxManage modifyhd --compact  OR  qemu-img convert fallback
-  .qcow2 → qemu-img convert -O qcow2 -c
-
-Linux VHD/VHDX:
-  qemu-img convert (sparse copy, rebuilds without holes)
-
-All subprocess calls: shell=False.
-Optimization cannot be cancelled mid-run — disk corruption risk.
+Design rules:
+  - shell=False on every subprocess call.
+  - CREATE_NO_WINDOW on every Windows subprocess call — no CMD/PS flashes.
+  - Optimization cannot be cancelled mid-run — disk corruption risk.
 """
 
 from __future__ import annotations
@@ -31,6 +17,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -40,6 +27,13 @@ from PySide6.QtCore import QObject, QThread, Signal
 from src.utils.platform import is_windows
 from src.utils.validator import allowed_extension
 from src.core.logger import OzoneLogger
+
+
+# ─────────────────────────────────────────────
+# Windows no-console flag (safe on Linux — value is 0)
+# ─────────────────────────────────────────────
+
+_NO_WINDOW: int = 0x08000000 if sys.platform == "win32" else 0
 
 
 # ─────────────────────────────────────────────
@@ -71,7 +65,7 @@ class OptimizerSignals(QObject):
     result       = Signal(object)
     finished     = Signal()
     error        = Signal(str)
-    tool_needed  = Signal(str, str)   # (tool_name, disk_name) — emitted on main thread before optimize
+    tool_needed  = Signal(str, str)   # (tool_name, disk_name)
 
 
 class OptimizerWorker(QThread):
@@ -85,22 +79,17 @@ class OptimizerWorker(QThread):
 
     @staticmethod
     def required_tools(paths: list[str]) -> list[str]:
-        """
-        Return list of tool names needed for the given paths but NOT currently installed.
-        Call this on the main thread before starting the worker so dialogs can be shown.
-        """
-        import sys
         needed = set()
         for path in paths:
             ext = Path(path).suffix.lower()
             if ext in (".vmdk",):
                 if not _find_tool("vmware-vdiskmanager") and not _find_tool("qemu-img"):
-                    needed.add("qemu-img")   # prefer qemu-img as fallback
+                    needed.add("qemu-img")
             elif ext in (".vdi",):
                 if not _find_tool("VBoxManage") and not _find_tool("qemu-img"):
                     needed.add("qemu-img")
                 elif not _find_tool("VBoxManage"):
-                    needed.add("qemu-img")   # will use qemu-img as fallback
+                    needed.add("qemu-img")
             elif ext in (".qcow2",):
                 if not _find_tool("qemu-img"):
                     needed.add("qemu-img")
@@ -183,12 +172,24 @@ def optimize_disk(path: str, make_backup: bool = False) -> OptimizeResult:
 
 # ─────────────────────────────────────────────
 # subprocess helper
+# CREATE_NO_WINDOW suppresses CMD/PowerShell windows on Windows.
+# On Linux the flag is 0 (no-op).
 # ─────────────────────────────────────────────
 
 def _run(cmd: list[str], timeout: int = 600) -> tuple[int, str, str]:
+    """
+    Run a subprocess without showing a console window on Windows.
+    shell=False always. Returns (returncode, stdout, stderr).
+    """
     try:
-        r = subprocess.run(cmd, shell=False, capture_output=True,
-                           text=True, timeout=timeout)
+        r = subprocess.run(
+            cmd,
+            shell=False,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            creationflags=_NO_WINDOW,   # ← key fix: no CMD/PS flash
+        )
         return r.returncode, r.stdout.strip(), r.stderr.strip()
     except FileNotFoundError:
         return -1, "", f"Not found: {cmd[0]}"
@@ -212,10 +213,6 @@ def _hyperv_available() -> bool:
 
 
 def _optimize_windows_vhd(result: OptimizeResult) -> OptimizeResult:
-    """
-    Try Hyper-V first. If unavailable (Windows Home, no Hyper-V feature),
-    fall straight through to diskpart which works everywhere.
-    """
     log = OzoneLogger.get()
 
     if _hyperv_available():
@@ -230,7 +227,7 @@ def _optimize_windows_vhd(result: OptimizeResult) -> OptimizeResult:
 
 
 def _optimize_vhd_hyperv(result: OptimizeResult) -> OptimizeResult:
-    """Optimize-VHD requires Hyper-V. Handles mount/optimize/dismount."""
+    """Optimize-VHD — requires Hyper-V. Runs silently (no window)."""
     result.backend = "Optimize-VHD"
     win_path = str(Path(result.path).resolve()).replace("/", "\\")
 
@@ -255,19 +252,11 @@ def _optimize_vhd_hyperv(result: OptimizeResult) -> OptimizeResult:
 def _optimize_vhd_diskpart(result: OptimizeResult) -> OptimizeResult:
     """
     diskpart compact — works on ALL Windows editions (Home, Pro, Enterprise).
-    Works for both .vhd AND .vhdx files.
-
-    Script:
-      select vdisk file="<absolute_backslash_path>"
-      attach vdisk readonly
-      compact vdisk
-      detach vdisk
-      exit
+    Runs via /s script file — no console window is shown.
     """
     result.backend = "diskpart"
     log = OzoneLogger.get()
 
-    # Normalise path — diskpart REQUIRES absolute backslash path
     raw_path = Path(result.path).resolve()
     win_path = str(raw_path).replace("/", "\\")
 
@@ -277,7 +266,6 @@ def _optimize_vhd_diskpart(result: OptimizeResult) -> OptimizeResult:
 
     log.info(f"diskpart compact: {win_path}")
 
-    # CRLF line endings required by diskpart
     script_lines = [
         f'select vdisk file="{win_path}"',
         "attach vdisk readonly",
@@ -289,7 +277,6 @@ def _optimize_vhd_diskpart(result: OptimizeResult) -> OptimizeResult:
 
     script_path = None
     try:
-        # Write script to same drive as disk to avoid UNC/cross-drive issues
         with tempfile.NamedTemporaryFile(
             mode="w", suffix=".txt", delete=False,
             encoding="utf-8", newline="",
@@ -306,17 +293,15 @@ def _optimize_vhd_diskpart(result: OptimizeResult) -> OptimizeResult:
         result.message = str(e)
     finally:
         if script_path and os.path.exists(script_path):
-            try: os.unlink(script_path)
-            except OSError: pass
+            try:
+                os.unlink(script_path)
+            except OSError:
+                pass
 
     return result
 
 
 def _parse_diskpart_result(result: OptimizeResult, out: str, err: str):
-    """
-    diskpart always exits 0 even on error.
-    Detect success/failure by scanning stdout text.
-    """
     out_lower = out.lower()
 
     FAILURE_PHRASES = [
@@ -335,7 +320,6 @@ def _parse_diskpart_result(result: OptimizeResult, out: str, err: str):
 
     failed = next((p for p in FAILURE_PHRASES if p in out_lower), None)
     if failed:
-        # Extract the actual error sentence from output
         error_line = next(
             (ln.strip() for ln in out.splitlines() if failed in ln.lower()),
             out.strip()[:300],
@@ -345,14 +329,12 @@ def _parse_diskpart_result(result: OptimizeResult, out: str, err: str):
         OzoneLogger.get().error(f"{result.name}: {result.message}")
         return
 
-    succeeded = any(p in out_lower for p in SUCCESS_PHRASES)
-    # Also accept "compact vdisk" appearing in output with no errors
+    succeeded  = any(p in out_lower for p in SUCCESS_PHRASES)
     has_compact = "compact vdisk" in out_lower
     if succeeded or (has_compact and not failed):
         result.ok      = True
         result.message = "diskpart compact succeeded"
     else:
-        # Ambiguous — log full output and assume success
         result.ok      = True
         result.message = "diskpart compact completed (verify size change manually)"
         OzoneLogger.get().warn(
@@ -361,46 +343,35 @@ def _parse_diskpart_result(result: OptimizeResult, out: str, err: str):
 
 
 # ─────────────────────────────────────────────
-# Tool path resolver — finds VirtualBox, VMware, QEMU on both
-# Windows and Linux even when not in PATH
+# Tool path resolver
 # ─────────────────────────────────────────────
 
-# Linux candidate paths per tool — covers Debian/Ubuntu, Fedora, Arch,
-# openSUSE, Snap, Flatpak, and manual installs
 _LINUX_CANDIDATES: dict[str, list[str]] = {
     "qemu-img": [
         "/usr/bin/qemu-img",
         "/usr/local/bin/qemu-img",
         "/bin/qemu-img",
-        # Fedora/RHEL split package
         "/usr/bin/qemu-img-spice",
-        # Snap
         "/snap/bin/qemu-img",
         "/var/lib/snapd/snap/bin/qemu-img",
-        # Nix
         "/run/current-system/sw/bin/qemu-img",
     ],
     "VBoxManage": [
         "/usr/bin/VBoxManage",
         "/usr/local/bin/VBoxManage",
         "/opt/VirtualBox/VBoxManage",
-        # Manual tarball install
         "/usr/lib/virtualbox/VBoxManage",
         "/opt/virtualbox/VBoxManage",
-        # Flatpak
         "/var/lib/flatpak/app/org.virtualbox.VirtualBox/current/active/files/bin/VBoxManage",
     ],
     "vmware-vdiskmanager": [
         "/usr/bin/vmware-vdiskmanager",
         "/usr/local/bin/vmware-vdiskmanager",
-        # VMware Workstation default install
         "/usr/lib/vmware/bin/vmware-vdiskmanager",
-        "/usr/bin/vmware-mount",   # fallback check (same package)
         "/opt/vmware/bin/vmware-vdiskmanager",
     ],
 }
 
-# Windows candidate paths per tool
 _WINDOWS_CANDIDATES: dict[str, list[str]] = {
     "VBoxManage": [
         r"C:\Program Files\Oracle\VirtualBox\VBoxManage.exe",
@@ -418,54 +389,38 @@ _WINDOWS_CANDIDATES: dict[str, list[str]] = {
         r"C:\qemu\qemu-img.exe",
         r"C:\msys64\usr\bin\qemu-img.exe",
         r"C:\msys64\mingw64\bin\qemu-img.exe",
-        r"C:\tools\qemu\qemu-img.exe",   # Chocolatey default
+        r"C:\tools\qemu\qemu-img.exe",
     ],
 }
 
 
 def _find_tool(name: str) -> str | None:
-    """
-    Return the full executable path for a tool, or None if not found.
-    Search order:
-      1. PATH (shutil.which) — works everywhere when properly installed
-      2. OS-specific candidate path list
-      3. Windows registry (VirtualBox, VMware)
-    """
-    import shutil, sys
+    import shutil as _shutil
     from pathlib import Path as _P
 
-    # 1. PATH first — fastest, most reliable
-    found = shutil.which(name)
+    found = _shutil.which(name)
     if found:
         return found
 
-    # 2. Candidate paths for current OS
     if sys.platform == "win32":
         candidates = _WINDOWS_CANDIDATES.get(name, [])
         for c in candidates:
             if _P(c).exists():
                 return c
-
-        # 3. Windows registry for VirtualBox
         if name == "VBoxManage":
             path = _registry_vbox_windows()
             if path:
                 return path
-
-        # 3. Windows registry for VMware
         if name == "vmware-vdiskmanager":
             path = _registry_vmware_windows()
             if path:
                 return path
-
     else:
-        # Linux / macOS candidate paths
         candidates = _LINUX_CANDIDATES.get(name, [])
         for c in candidates:
             if _P(c).exists():
                 return c
 
-        # Linux: also check /usr/lib/*/bin pattern (some distros)
         import glob
         patterns = {
             "VBoxManage": [
@@ -489,7 +444,6 @@ def _find_tool(name: str) -> str | None:
 
 
 def _registry_vbox_windows() -> str | None:
-    """Read VirtualBox InstallDir from Windows registry."""
     try:
         import winreg
         from pathlib import Path as _P
@@ -513,7 +467,6 @@ def _registry_vbox_windows() -> str | None:
 
 
 def _registry_vmware_windows() -> str | None:
-    """Read VMware install path from Windows registry."""
     try:
         import winreg
         from pathlib import Path as _P
@@ -543,15 +496,9 @@ def _registry_vmware_windows() -> str | None:
 # ─────────────────────────────────────────────
 
 def _optimize_qemu_img(result: OptimizeResult) -> OptimizeResult:
-    """
-    Rebuild image without sparse holes.
-    Auto-detects qemu-img on both Windows and Linux.
-    """
-    import sys
     qemu = _find_tool("qemu-img")
 
     if qemu is None:
-        # For .vdi without qemu-img, try VBoxManage as last resort
         if result.ext == ".vdi":
             return _optimize_vdi_vboxmanage_only(result)
 
@@ -592,17 +539,22 @@ def _optimize_qemu_img(result: OptimizeResult) -> OptimizeResult:
             result.ok = False
             result.message = err or "qemu-img convert failed"
             if os.path.exists(tmp):
-                try: os.unlink(tmp)
-                except OSError: pass
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
             return result
         os.replace(tmp, result.path)
         result.ok      = True
         result.message = f"qemu-img convert ({fmt}) succeeded"
     except Exception as e:
-        result.ok = False; result.message = str(e)
+        result.ok = False
+        result.message = str(e)
         if os.path.exists(tmp):
-            try: os.unlink(tmp)
-            except OSError: pass
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
 
     return result
 
@@ -612,11 +564,6 @@ def _optimize_qemu_img(result: OptimizeResult) -> OptimizeResult:
 # ─────────────────────────────────────────────
 
 def _optimize_vmdk(result: OptimizeResult) -> OptimizeResult:
-    """
-    VMware VMDK: vmware-vdiskmanager first (auto-detects path on both OS),
-    fall back to qemu-img.
-    """
-    import sys
     log  = OzoneLogger.get()
     tool = _find_tool("vmware-vdiskmanager")
 
@@ -633,17 +580,12 @@ def _optimize_vmdk(result: OptimizeResult) -> OptimizeResult:
         if sys.platform == "win32":
             log.info(f"{result.name}: vmware-vdiskmanager not found — install VMware Workstation/Player, trying qemu-img")
         else:
-            log.info(f"{result.name}: vmware-vdiskmanager not found — install VMware Workstation (vmware-workstation package), trying qemu-img")
+            log.info(f"{result.name}: vmware-vdiskmanager not found — install VMware Workstation, trying qemu-img")
 
     return _optimize_qemu_img(result)
 
 
 def _optimize_vdi(result: OptimizeResult) -> OptimizeResult:
-    """
-    VirtualBox VDI: VBoxManage first (auto-detects install path on both OS),
-    fall back to qemu-img.
-    """
-    import sys
     log  = OzoneLogger.get()
     tool = _find_tool("VBoxManage")
 
@@ -675,8 +617,6 @@ def _optimize_vdi(result: OptimizeResult) -> OptimizeResult:
 
 
 def _optimize_vdi_vboxmanage_only(result: OptimizeResult) -> OptimizeResult:
-    """Last-resort .vdi compact when qemu-img is also absent."""
-    import sys
     tool = _find_tool("VBoxManage")
     if tool:
         rc, _, err = _run([tool, "modifyhd", "--compact", result.path], timeout=600)

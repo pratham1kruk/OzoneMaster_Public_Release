@@ -9,6 +9,22 @@ Column logic:
 Queue actions:
   + Remove selected  — removes checked rows from queue
   + Clear done       — removes completed rows
+
+Fixes applied
+─────────────
+FIX 1 — Checkbox hit-area (Bug: bare QCheckBox in 30 px cell was unreliable to click)
+         QCheckBox is now wrapped in a centred QWidget container so the full cell
+         area registers clicks.
+
+FIX 2 — Checkbox lost after update_entry (Bug: _refresh_row was called with the bare
+         QCheckBox stored in COL_CHK; the surrounding custom widgets covering the row
+         absorbed mouse events and made the checkbox unreachable after the first
+         refresh).  Fixed by (a) the wrapper from FIX 1 and (b) _refresh_row now
+         explicitly skips COL_CHK so it never accidentally overwrites it.
+
+FIX 3 — Index drift on multi-row removal (Bug: removing rows in forward order shifted
+         indices mid-loop so wrong rows were deleted/skipped).
+         remove_selected() and clear_done() now delete rows in reverse index order.
 """
 
 from dataclasses import dataclass, field
@@ -141,7 +157,7 @@ class QueuePanel(QWidget):
         hh.setSectionResizeMode(COL_USED,    QHeaderView.ResizeMode.Fixed)
         hh.setSectionResizeMode(COL_RECLAIM, QHeaderView.ResizeMode.Fixed)
         hh.setSectionResizeMode(COL_STATUS,  QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(COL_CHK,     30)
+        self.table.setColumnWidth(COL_CHK,     40)
         self.table.setColumnWidth(COL_TYPE,    65)
         self.table.setColumnWidth(COL_USED,    90)
         self.table.setColumnWidth(COL_RECLAIM, 120)
@@ -218,7 +234,7 @@ class QueuePanel(QWidget):
         return True
 
     def update_entry(self, path: str, **kwargs):
-        """Update fields and redraw row."""
+        """Update fields and redraw row (checkbox is preserved)."""
         norm = str(Path(path).resolve())
         for i, entry in enumerate(self._entries):
             if entry.path == norm:
@@ -237,43 +253,59 @@ class QueuePanel(QWidget):
         """Return paths of checked rows."""
         result = []
         for i, entry in enumerate(self._entries):
-            w = self.table.cellWidget(i, COL_CHK)
-            if w and w.isChecked():
+            chk = self._get_checkbox(i)
+            if chk and chk.isChecked():
                 result.append(entry.path)
         return result
 
     def remove_selected(self):
         """Remove only checked rows (unchecked rows are untouched)."""
-        to_remove = []
+        # Collect indices to remove (forward order first so we can warn correctly)
+        to_remove_idx = []
         for i, entry in enumerate(self._entries):
-            w = self.table.cellWidget(i, COL_CHK)
-            if w and w.isChecked():
+            chk = self._get_checkbox(i)
+            if chk and chk.isChecked():
                 if entry.status in (DiskStatus.SCANNING, DiskStatus.OPTIMIZING):
                     self._log.warn(
                         f"Cannot remove {entry.name} — currently {entry.status.name.lower()}"
                     )
                     continue
-                to_remove.append(entry.path)
+                to_remove_idx.append(i)
 
-        if not to_remove:
+        if not to_remove_idx:
             self._log.warn("Remove selected: no disks checked")
             return
 
-        for path in to_remove:
-            idx = next((i for i, e in enumerate(self._entries) if e.path == path), None)
-            if idx is not None:
-                self.table.removeRow(idx)
-                self._entries.pop(idx)
-                self._log.info(f"Removed from queue: {Path(path).name}")
+        # FIX 3: delete in reverse order so indices stay valid
+        for i in reversed(to_remove_idx):
+            name = self._entries[i].name
+            self.table.removeRow(i)
+            self._entries.pop(i)
+            self._log.info(f"Removed from queue: {name}")
 
     def clear_done(self):
         """Remove completed rows."""
-        done_paths = [e.path for e in self._entries if e.status == DiskStatus.DONE]
-        for path in done_paths:
-            idx = next((i for i, e in enumerate(self._entries) if e.path == path), None)
-            if idx is not None:
-                self.table.removeRow(idx)
-                self._entries.pop(idx)
+        # FIX 3: collect indices then delete in reverse order
+        done_idx = [i for i, e in enumerate(self._entries) if e.status == DiskStatus.DONE]
+        for i in reversed(done_idx):
+            self.table.removeRow(i)
+            self._entries.pop(i)
+
+    # ── Internal helpers ──────────────────────────────────────
+
+    def _get_checkbox(self, row: int) -> QCheckBox | None:
+        """
+        FIX 1 & 2: The checkbox lives inside a wrapper QWidget (set in _insert_row).
+        Retrieve it safely regardless of whether the cell holds a wrapper or a bare checkbox.
+        """
+        container = self.table.cellWidget(row, COL_CHK)
+        if container is None:
+            return None
+        if isinstance(container, QCheckBox):
+            return container
+        # Expected path: wrapper QWidget containing the QCheckBox
+        chk = container.findChild(QCheckBox)
+        return chk
 
     # ── Row rendering ─────────────────────────────────────────
 
@@ -282,14 +314,28 @@ class QueuePanel(QWidget):
         self.table.insertRow(row)
         self.table.setRowHeight(row, 46)
 
+        # FIX 1: wrap QCheckBox in a centred container so the full cell area is
+        # clickable and mouse events are not swallowed by neighbouring widgets.
+        # setFixedSize matches column width (40) × row height (46) so Qt never clips it.
+        chk_container = QWidget()
+        chk_container.setFixedSize(40, 46)
+        chk_layout = QHBoxLayout(chk_container)
+        chk_layout.setContentsMargins(0, 0, 0, 0)
+        chk_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
         chk = QCheckBox()
-        chk.setChecked(False)          # ← FIX: unchecked by default
-        chk.setStyleSheet("margin-left:7px;")
-        self.table.setCellWidget(row, COL_CHK, chk)
+        chk.setChecked(False)
+        chk_layout.addWidget(chk)
+        self.table.setCellWidget(row, COL_CHK, chk_container)
 
+        # FIX 2: _refresh_row must NOT touch COL_CHK — see _refresh_row below.
         self._refresh_row(row, entry)
 
     def _refresh_row(self, row: int, entry: DiskEntry):
+        """
+        Redraws all columns except COL_CHK (FIX 2).
+        Leaving COL_CHK untouched means the checkbox widget and its checked state
+        survive repeated calls to update_entry().
+        """
         from src.utils.validator import extension_tier
 
         # ── Name / path cell ──
