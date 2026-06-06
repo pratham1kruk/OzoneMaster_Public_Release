@@ -73,7 +73,10 @@ jobs:
             main.py
 
       - name: Install NSIS
-        run: choco install nsis --no-progress -y
+        shell: pwsh
+        run: |
+          choco install nsis --no-progress -y
+          echo "C:\Program Files (x86)\NSIS" >> $env:GITHUB_PATH
 
       - name: Build NSIS installer
         shell: pwsh
@@ -82,9 +85,13 @@ jobs:
           WEBSITE_URL:    ${{ secrets.OZONE_WEBSITE_URL }}
           GITHUB_REL_URL: ${{ secrets.OZONE_GITHUB_RELEASE_URL }}
         run: |
-          $ver = "${{ steps.ver.outputs.version }}"
-          makensis `
+          $ver    = "${{ steps.ver.outputs.version }}"
+          # Strip pre-release suffix for VIProductVersion (must be X.X.X.X)
+          # e.g. "1.0.0-beta.1" -> "1.0.0.0"
+          $vi_ver = ($ver -replace '-.*$', '') + ".0"
+          & "C:\Program Files (x86)\NSIS\makensis.exe" `
             /DVERSION=$ver `
+            /DVI_VERSION=$vi_ver `
             /DVERIFY_URL=$env:VERIFY_URL `
             /DWEBSITE_URL=$env:WEBSITE_URL `
             /DGITHUB_RELEASE_URL=$env:GITHUB_REL_URL `

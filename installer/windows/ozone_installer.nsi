@@ -1,16 +1,11 @@
-[binary file — content skipped]
-
-────────────────────────────────────────────────────────────────────────
-  installer/windows/ozone_installer.nsi
-────────────────────────────────────────────────────────────────────────
 ; ================================================================
 ; OzoneMaster — Windows NSIS Installer
 ; ================================================================
 ;
 ; Build (GitHub Actions):
-;   makensis /DVERSION=1.0.0 \
-;            /DVERIFY_URL=https://x.vercel.app/api/verify \
-;            /DWEBSITE_URL=https://x.vercel.app \
+;   makensis /DVERSION=1.0.0-beta.1 \
+;            /DVERIFY_URL=https://ozonemaster-backend.vercel.app/api/verify/license \
+;            /DWEBSITE_URL=https://ozonemaster.in \
 ;            /DGITHUB_RELEASE_URL=https://github.com/.../releases/latest \
 ;            installer\windows\ozone_installer.nsi
 ;
@@ -20,17 +15,13 @@
 ; Input  : dist\OzoneMaster\    (PyInstaller --onedir output)
 ; Output : OzoneMaster-v{VERSION}-setup.exe
 ;
-; Registry keys written (read by app at runtime — no rebuild needed):
+; Registry keys written (read by app at runtime):
 ;   HKLM\Software\OzoneMaster\InstallDir
 ;   HKLM\Software\OzoneMaster\Version
-;   HKLM\Software\OzoneMaster\VerifyEndpoint   ← pro_auth.py reads
+;   HKLM\Software\OzoneMaster\VerifyEndpoint   <- pro_auth.py reads
 ;   HKLM\Software\OzoneMaster\WebsiteUrl
-;   HKLM\Software\OzoneMaster\GitHubReleaseUrl ← updater.py reads
+;   HKLM\Software\OzoneMaster\GitHubReleaseUrl <- updater.py reads
 ;   HKLM\Software\OzoneMaster\UpdateChannel
-;
-; To change Vercel URL without rebuilding:
-;   Re-run the installer — overwrites registry keys only.
-;   App files and user data are unaffected.
 ;
 ; User data: %APPDATA%\OzoneMaster\ is NEVER touched.
 ; ================================================================
@@ -55,6 +46,13 @@ Unicode True
 !endif
 !ifndef GITHUB_RELEASE_URL
   !define GITHUB_RELEASE_URL "https://github.com/pratham1kruk/OzoneMaster_Public_Release/releases/latest"
+!endif
+
+; ── VIProductVersion requires X.X.X.X — strip pre-release suffix ─
+; e.g. "1.0.0-beta.1" → "1.0.0.0"
+; We define a separate VI_VERSION for metadata only.
+!ifndef VI_VERSION
+  !define VI_VERSION "1.0.0.0"
 !endif
 
 ; ── App constants ─────────────────────────────────────────────
@@ -88,9 +86,9 @@ ShowUnInstDetails show
   Administrator privileges are required to compact virtual disks.$\r$\n$\r$\n\
   Your existing data and Pro status are always preserved."
 
-!define MUI_FINISHPAGE_RUN          "$INSTDIR\${APP_EXE}"
-!define MUI_FINISHPAGE_RUN_TEXT     "Launch OzoneMaster"
-!define MUI_FINISHPAGE_LINK         "${WEBSITE_URL}"
+!define MUI_FINISHPAGE_RUN           "$INSTDIR\${APP_EXE}"
+!define MUI_FINISHPAGE_RUN_TEXT      "Launch OzoneMaster"
+!define MUI_FINISHPAGE_LINK          "${WEBSITE_URL}"
 !define MUI_FINISHPAGE_LINK_LOCATION "${WEBSITE_URL}"
 
 !insertmacro MUI_PAGE_WELCOME
@@ -104,14 +102,14 @@ ShowUnInstDetails show
 
 !insertmacro MUI_LANGUAGE "English"
 
-; ── Version metadata ──────────────────────────────────────────
-VIProductVersion  "${VERSION}.0"
+; ── Version metadata (must be X.X.X.X numeric only) ──────────
+VIProductVersion  "${VI_VERSION}"
 VIAddVersionKey   "ProductName"     "${APP_NAME}"
 VIAddVersionKey   "ProductVersion"  "${VERSION}"
 VIAddVersionKey   "CompanyName"     "${PUBLISHER}"
-VIAddVersionKey   "LegalCopyright"  "© 2026 ${PUBLISHER}"
+VIAddVersionKey   "LegalCopyright"  "(c) 2026 ${PUBLISHER}"
 VIAddVersionKey   "FileDescription" "${APP_NAME} Installer"
-VIAddVersionKey   "FileVersion"     "${VERSION}.0"
+VIAddVersionKey   "FileVersion"     "${VI_VERSION}"
 
 ; ================================================================
 ; INSTALL SECTION
@@ -119,18 +117,13 @@ VIAddVersionKey   "FileVersion"     "${VERSION}.0"
 Section "OzoneMaster (required)" SecMain
     SectionIn RO
 
-    ; Kill running instance
-    FindProcDLL::FindProc "${APP_EXE}"
-    ${If} $R0 == 1
-        MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION \
-            "OzoneMaster is currently running.$\r$\nClick OK to close it and continue." \
-            IDCANCEL abort_install
-        nsExec::Exec 'taskkill /F /IM "${APP_EXE}"'
-        Sleep 1500
-    ${EndIf}
+    ; Kill running instance if found
+    ; nsProcess is more reliable than FindProcDLL — used if available.
+    ; Fallback: just try taskkill silently and continue.
+    nsExec::ExecToLog 'taskkill /F /IM "${APP_EXE}"'
+    Sleep 1000
 
     ; Install application files
-    ; User data at %APPDATA%\OzoneMaster is never in this dir
     SetOutPath "$INSTDIR"
     File /r "${SRC_DIR}\*.*"
 
@@ -138,8 +131,7 @@ Section "OzoneMaster (required)" SecMain
     WriteRegStr   HKLM "${REG_APP}" "InstallDir"       "$INSTDIR"
     WriteRegStr   HKLM "${REG_APP}" "Version"          "${VERSION}"
 
-    ; ── Registry: runtime config (read by app, never hardcoded) ─
-    ; src/security/runtime_config.py reads these at startup
+    ; ── Registry: runtime config (read by app at startup) ────
     WriteRegStr   HKLM "${REG_APP}" "VerifyEndpoint"   "${VERIFY_URL}"
     WriteRegStr   HKLM "${REG_APP}" "WebsiteUrl"       "${WEBSITE_URL}"
     WriteRegStr   HKLM "${REG_APP}" "GitHubReleaseUrl" "${GITHUB_RELEASE_URL}"
@@ -162,9 +154,6 @@ Section "OzoneMaster (required)" SecMain
     WriteRegDWORD HKLM "${REG_UNI}" "EstimatedSize" "$0"
 
     ; ── File associations ─────────────────────────────────────
-    ; All types registered now.
-    ; Pro/free gating is enforced by the app (JWT tier), not the installer.
-
     ; Free tier
     WriteRegStr HKCR ".vhd"  "" "OzoneMaster.VHD"
     WriteRegStr HKCR "OzoneMaster.VHD" "" "Virtual Hard Disk"
@@ -205,24 +194,16 @@ Section "OzoneMaster (required)" SecMain
 
     WriteUninstaller "$INSTDIR\uninstall.exe"
 
-    Goto done
-    abort_install:
-        Abort "Installation cancelled."
-    done:
 SectionEnd
 
 ; ================================================================
 ; UNINSTALL SECTION
 ; ================================================================
 Section "Uninstall"
-    FindProcDLL::FindProc "${APP_EXE}"
-    ${If} $R0 == 1
-        MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION \
-            "OzoneMaster is running. Close it first." \
-            IDCANCEL un_done
-        nsExec::Exec 'taskkill /F /IM "${APP_EXE}"'
-        Sleep 1500
-    ${EndIf}
+
+    ; Try to close app gracefully before removing files
+    nsExec::ExecToLog 'taskkill /F /IM "${APP_EXE}"'
+    Sleep 1000
 
     ; Remove app files only — %APPDATA%\OzoneMaster is NEVER deleted
     RMDir /r "$INSTDIR"
@@ -240,12 +221,11 @@ Section "Uninstall"
     System::Call 'shell32::SHChangeNotify(i 0x8000000, i 0, p 0, p 0)'
 
     MessageBox MB_ICONINFORMATION \
-        "OzoneMaster has been removed.$\r$\n$\r$\
-        Your personal data (credentials, Pro token, history) at:$\r$\n\
-        $\r$\n  %APPDATA%\OzoneMaster\$\r$\n$\r$\
-        has been preserved. Delete it manually if you wish."
+        "OzoneMaster has been removed.$\r$\n$\r$\n\
+        Your personal data (credentials, Pro token, history) in$\r$\n\
+        %APPDATA%\OzoneMaster\ has been preserved.$\r$\n\
+        Delete that folder manually if you wish."
 
-    un_done:
 SectionEnd
 
 ; ================================================================
@@ -266,7 +246,7 @@ Function .onInit
     ${If} $R0 != ""
         ReadRegStr $R1 HKLM "${REG_APP}" "Version"
         MessageBox MB_YESNO|MB_ICONQUESTION \
-            "OzoneMaster $R1 is already installed.$\r$\n$\r$\
+            "OzoneMaster $R1 is already installed.$\r$\n$\r$\n\
             Upgrade to version ${VERSION}?$\r$\n\
             Your data and Pro status will be preserved." \
             IDYES do_upgrade
@@ -275,77 +255,3 @@ Function .onInit
         StrCpy $INSTDIR "$R0"
     ${EndIf}
 FunctionEnd
-
-────────────────────────────────────────────────────────────────────────
-  main.py
-────────────────────────────────────────────────────────────────────────
-"""main.py — OzoneMaster entry point.
-
-shell=False enforced everywhere — no shell string execution.
-
-Fixes applied (2026-05-30):
-  • Icon loading: resolves SVG and ICO via PyInstaller _MEIPASS + project root
-    fallback chain so the top-left window icon is always visible.
-  • Linux / WSL path compatibility: no Windows-only assumptions at import time.
-"""
-
-import sys
-import os
-from pathlib import Path
-
-
-# ─────────────────────────────────────────────────────────────────────
-# Icon resolution — called before QApplication to locate the file,
-# but QIcon is created after QApplication exists.
-# ─────────────────────────────────────────────────────────────────────
-
-def _resolve_icon() -> Path | None:
-    """
-    Return the best available icon path, or None if nothing is found.
-
-    Search order (first match wins):
-      1. PyInstaller bundle root (_MEIPASS)         — SVG preferred, then ICO
-      2. Project root next to main.py               — SVG preferred, then ICO
-      3. assets/icons/ relative to project root     — ICO
-    """
-    # PyInstaller bundles assets relative to _MEIPASS
-    bundle = Path(getattr(sys, "_MEIPASS", ""))
-
-    candidates: list[Path] = []
-
-    if bundle.exists():
-        candidates += [
-            bundle / "ozonemaster_icon.svg",
-            bundle / "assets" / "icons" / "ozonemaster.ico",
-        ]
-
-    # Project root (running from source or as installed package)
-    root = Path(__file__).parent.resolve()
-    candidates += [
-        root / "ozonemaster_icon.svg",
-        root / "assets" / "icons" / "ozonemaster.ico",
-        root / "assets" / "icons" / "ozonemaster.png",   # Linux fallback
-    ]
-
-    for p in candidates:
-        if p.exists():
-            return p
-
-    return None
-
-
-# ─────────────────────────────────────────────────────────────────────
-# Privilege helpers
-# ─────────────────────────────────────────────────────────────────────
-
-def _check_privileges() -> bool:
-    if sys.platform == "win32":
-        import ctypes
-        try:
-            return bool(ctypes.windll.shell32.IsUserAnAdmin())
-        except Exception:
-            return False
-    return os.geteuid() == 0
-
-
-def _relaunch_as_admin():
