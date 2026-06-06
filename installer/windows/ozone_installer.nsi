@@ -3,7 +3,9 @@
 ; ================================================================
 ;
 ; Build (GitHub Actions):
+;   Set-Location $env:GITHUB_WORKSPACE
 ;   makensis /DVERSION=1.0.0-beta.1 \
+;            /DVI_VERSION=1.0.0.0 \
 ;            /DVERIFY_URL=https://ozonemaster-backend.vercel.app/api/verify/license \
 ;            /DWEBSITE_URL=https://ozonemaster.in \
 ;            /DGITHUB_RELEASE_URL=https://github.com/.../releases/latest \
@@ -13,7 +15,7 @@
 ;   makensis installer\windows\ozone_installer.nsi
 ;
 ; Input  : dist\OzoneMaster\    (PyInstaller --onedir output)
-; Output : OzoneMaster-v{VERSION}-setup.exe
+; Output : OzoneMaster-v{VERSION}-setup.exe  (written to repo root)
 ;
 ; Registry keys written (read by app at runtime):
 ;   HKLM\Software\OzoneMaster\InstallDir
@@ -65,7 +67,9 @@ Unicode True
 
 ; ── Installer settings ────────────────────────────────────────
 Name              "${APP_NAME} ${VERSION}"
-OutFile           "OzoneMaster-v${VERSION}-setup.exe"
+; Output goes to repo root (two levels up from installer\windows\)
+; so the SHA-256 step can find it at $GITHUB_WORKSPACE\OzoneMaster-v*-setup.exe
+OutFile           "..\..\OzoneMaster-v${VERSION}-setup.exe"
 InstallDir        "$PROGRAMFILES64\${APP_NAME}"
 InstallDirRegKey  HKLM "${REG_APP}" "InstallDir"
 RequestExecutionLevel admin
@@ -118,8 +122,6 @@ Section "OzoneMaster (required)" SecMain
     SectionIn RO
 
     ; Kill running instance if found
-    ; nsProcess is more reliable than FindProcDLL — used if available.
-    ; Fallback: just try taskkill silently and continue.
     nsExec::ExecToLog 'taskkill /F /IM "${APP_EXE}"'
     Sleep 1000
 
