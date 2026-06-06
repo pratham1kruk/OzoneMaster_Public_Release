@@ -86,8 +86,6 @@ jobs:
           GITHUB_REL_URL: ${{ secrets.OZONE_GITHUB_RELEASE_URL }}
         run: |
           $ver    = "${{ steps.ver.outputs.version }}"
-          # Strip pre-release suffix for VIProductVersion (must be X.X.X.X)
-          # e.g. "1.0.0-beta.1" -> "1.0.0.0"
           $vi_ver = ($ver -replace '-.*$', '') + ".0"
           & "C:\Program Files (x86)\NSIS\makensis.exe" `
             /DVERSION=$ver `
@@ -215,7 +213,7 @@ jobs:
           retention-days: 1
 
   # ==============================================================
-  # JOB 3 — Create GitHub Release
+  # JOB 3 — Create GitHub Release on public repo
   # ==============================================================
   release:
     name: Create release
@@ -310,10 +308,22 @@ jobs:
           print("release_body.md written successfully")
           PYEOF
 
+      - name: Push tag to public repo
+        env:
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: |
+          ver="v${{ steps.ver.outputs.version }}"
+          git config user.email "ci@ozonemaster.in"
+          git config user.name  "OzoneMaster CI"
+          git remote add public https://x-access-token:${RELEASE_TOKEN}@github.com/pratham1kruk/OzoneMaster_Public_Release.git
+          git tag $ver || true
+          git push public $ver
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           token:      ${{ secrets.RELEASE_TOKEN }}
+          repository: pratham1kruk/OzoneMaster_Public_Release
           tag_name:   v${{ steps.ver.outputs.version }}
           name:       OzoneMaster v${{ steps.ver.outputs.version }}
           body_path:  release_body.md
