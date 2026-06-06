@@ -221,7 +221,13 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # persist-credentials: false prevents actions/checkout from injecting
+      # GITHUB_TOKEN into git's credential helper, so the PAT in the remote
+      # URL is used cleanly when pushing to the public repo.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Read version
         id: ver
@@ -310,14 +316,11 @@ jobs:
 
       - name: Push tag to public repo
         env:
-          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          GH_PAT: ${{ secrets.RELEASE_TOKEN }}
         run: |
           ver="v${{ steps.ver.outputs.version }}"
-          git config user.email "ci@ozonemaster.in"
-          git config user.name  "OzoneMaster CI"
-          git remote add public https://x-access-token:${RELEASE_TOKEN}@github.com/pratham1kruk/OzoneMaster_Public_Release.git
-          git tag $ver || true
-          git push public $ver
+          git remote add public https://x-access-token:${GH_PAT}@github.com/pratham1kruk/OzoneMaster_Public_Release.git
+          git push public ${ver} --force
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
