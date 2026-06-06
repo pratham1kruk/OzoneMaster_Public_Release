@@ -9,6 +9,7 @@ name: Release
 #   OZONE_VERIFY_URL          https://your-project.vercel.app/api/verify
 #   OZONE_WEBSITE_URL         https://your-project.vercel.app
 #   OZONE_GITHUB_RELEASE_URL  https://github.com/you/OzoneMaster/releases/latest
+#   RELEASE_TOKEN             GitHub PAT with contents:write on OzoneMaster_Public_Release
 # ================================================================
 on:
   push:
@@ -288,11 +289,12 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          token:      ${{ secrets.RELEASE_TOKEN }}
           tag_name:   v${{ steps.ver.outputs.version }}
           name:       OzoneMaster v${{ steps.ver.outputs.version }}
           body_path:  release_body.md
           draft:      false
-          prerelease: false
+          prerelease: true
           files: |
             _assets/win-setup/OzoneMaster-v${{ steps.ver.outputs.version }}-setup.exe
             _assets/linux-packages/OzoneMaster-v${{ steps.ver.outputs.version }}-linux.tar.gz

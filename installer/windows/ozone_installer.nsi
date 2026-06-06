@@ -1,3 +1,8 @@
+[binary file — content skipped]
+
+────────────────────────────────────────────────────────────────────────
+  installer/windows/ozone_installer.nsi
+────────────────────────────────────────────────────────────────────────
 ; ================================================================
 ; OzoneMaster — Windows NSIS Installer
 ; ================================================================
@@ -43,13 +48,13 @@ Unicode True
   !define VERSION "1.0.0"
 !endif
 !ifndef VERIFY_URL
-  !define VERIFY_URL "https://your-project.vercel.app/api/verify"
+  !define VERIFY_URL "https://ozonemaster-backend.vercel.app/api/verify/license"
 !endif
 !ifndef WEBSITE_URL
-  !define WEBSITE_URL "https://your-project.vercel.app"
+  !define WEBSITE_URL "https://ozonemaster.in"
 !endif
 !ifndef GITHUB_RELEASE_URL
-  !define GITHUB_RELEASE_URL "https://github.com/your-username/OzoneMaster/releases/latest"
+  !define GITHUB_RELEASE_URL "https://github.com/pratham1kruk/OzoneMaster_Public_Release/releases/latest"
 !endif
 
 ; ── App constants ─────────────────────────────────────────────
@@ -270,3 +275,77 @@ Function .onInit
         StrCpy $INSTDIR "$R0"
     ${EndIf}
 FunctionEnd
+
+────────────────────────────────────────────────────────────────────────
+  main.py
+────────────────────────────────────────────────────────────────────────
+"""main.py — OzoneMaster entry point.
+
+shell=False enforced everywhere — no shell string execution.
+
+Fixes applied (2026-05-30):
+  • Icon loading: resolves SVG and ICO via PyInstaller _MEIPASS + project root
+    fallback chain so the top-left window icon is always visible.
+  • Linux / WSL path compatibility: no Windows-only assumptions at import time.
+"""
+
+import sys
+import os
+from pathlib import Path
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Icon resolution — called before QApplication to locate the file,
+# but QIcon is created after QApplication exists.
+# ─────────────────────────────────────────────────────────────────────
+
+def _resolve_icon() -> Path | None:
+    """
+    Return the best available icon path, or None if nothing is found.
+
+    Search order (first match wins):
+      1. PyInstaller bundle root (_MEIPASS)         — SVG preferred, then ICO
+      2. Project root next to main.py               — SVG preferred, then ICO
+      3. assets/icons/ relative to project root     — ICO
+    """
+    # PyInstaller bundles assets relative to _MEIPASS
+    bundle = Path(getattr(sys, "_MEIPASS", ""))
+
+    candidates: list[Path] = []
+
+    if bundle.exists():
+        candidates += [
+            bundle / "ozonemaster_icon.svg",
+            bundle / "assets" / "icons" / "ozonemaster.ico",
+        ]
+
+    # Project root (running from source or as installed package)
+    root = Path(__file__).parent.resolve()
+    candidates += [
+        root / "ozonemaster_icon.svg",
+        root / "assets" / "icons" / "ozonemaster.ico",
+        root / "assets" / "icons" / "ozonemaster.png",   # Linux fallback
+    ]
+
+    for p in candidates:
+        if p.exists():
+            return p
+
+    return None
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Privilege helpers
+# ─────────────────────────────────────────────────────────────────────
+
+def _check_privileges() -> bool:
+    if sys.platform == "win32":
+        import ctypes
+        try:
+            return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        except Exception:
+            return False
+    return os.geteuid() == 0
+
+
+def _relaunch_as_admin():

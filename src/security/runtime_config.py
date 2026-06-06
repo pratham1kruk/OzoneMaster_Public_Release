@@ -15,7 +15,7 @@ Keys written by installer:
   Version            installed version string
 
 Dev/CI overrides via env vars:
-  OZONE_VERIFY_ENDPOINT=https://ozonemaster-backend.vercel.app/api/verify/license
+  OZONE_VERIFY_URL=https://ozonemaster-backend.vercel.app/api/verify/license
   OZONE_WEBSITE_URL=https://ozonemaster.in
 ──────────────────────────────────────────────────────────────
 """
@@ -28,21 +28,21 @@ from pathlib import Path
 
 
 _DEFAULTS: dict[str, str] = {
-    # Real production values — installer overwrites these with /D flags
     "VerifyEndpoint":   "https://ozonemaster-backend.vercel.app/api/verify/license",
     "WebsiteUrl":       "https://ozonemaster.in",
-    "GitHubReleaseUrl": "https://github.com/your-username/OzoneMaster-releases/releases/latest",
+    "GitHubReleaseUrl": "https://github.com/pratham1kruk/OzoneMaster_Public_Release/releases/latest",
     "InstallDir":       str(Path(__file__).parent.parent.parent),
     "UpdateChannel":    "stable",
     "Version":          "0.0.0",
 }
 
+# Fix 2: key names match GitHub secret names (OZONE_VERIFY_URL not OZONE_VERIFY_ENDPOINT)
 _ENV_MAP: dict[str, str] = {
-    "OZONE_VERIFY_ENDPOINT":  "VerifyEndpoint",
-    "OZONE_WEBSITE_URL":      "WebsiteUrl",
-    "OZONE_GITHUB_URL":       "GitHubReleaseUrl",
-    "OZONE_INSTALL_DIR":      "InstallDir",
-    "OZONE_UPDATE_CHANNEL":   "UpdateChannel",
+    "OZONE_VERIFY_URL":      "VerifyEndpoint",
+    "OZONE_WEBSITE_URL":     "WebsiteUrl",
+    "OZONE_GITHUB_URL":      "GitHubReleaseUrl",
+    "OZONE_INSTALL_DIR":     "InstallDir",
+    "OZONE_UPDATE_CHANNEL":  "UpdateChannel",
 }
 
 _cache: dict | None = None

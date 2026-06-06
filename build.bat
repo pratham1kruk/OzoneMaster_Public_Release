@@ -44,12 +44,11 @@ echo.
 :: ── NSIS ─────────────────────────────────────────────────────
 echo [3/3] Running makensis...
 
-:: Add NSIS to PATH
 set PATH=%PATH%;C:\Program Files (x86)\NSIS
 
-set VERIFY_URL=https://your-project.vercel.app/api/verify
-set WEBSITE_URL=https://your-project.vercel.app
-set GITHUB_URL=https://github.com/your-username/OzoneMaster-releases/releases/latest
+set VERIFY_URL=https://ozonemaster-backend.vercel.app/api/verify/license
+set WEBSITE_URL=https://ozonemaster.in
+set GITHUB_URL=https://github.com/pratham1kruk/OzoneMaster_Public_Release/releases/latest
 
 makensis /DVERSION=%VERSION% /DVERIFY_URL=%VERIFY_URL% /DWEBSITE_URL=%WEBSITE_URL% /DGITHUB_RELEASE_URL=%GITHUB_URL% installer\windows\ozone_installer.nsi
 
@@ -58,7 +57,7 @@ if errorlevel 1 (
     pause & exit /b 1
 )
 
-set OUTFILE=installer\windows\OzoneMaster-v%VERSION%-setup.exe
+set OUTFILE=OzoneMaster-v%VERSION%-setup.exe
 if not exist "%OUTFILE%" (
     echo [ERROR] %OUTFILE% not found.
     pause & exit /b 1
