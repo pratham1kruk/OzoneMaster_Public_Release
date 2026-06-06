@@ -2,13 +2,13 @@ name: Release
 
 # ================================================================
 # Triggered by pushing a version tag:
-#   git tag v1.0.0
-#   git push origin v1.0.0
+#   git tag v1.0.0-beta.1
+#   git push origin v1.0.0-beta.1
 #
 # Required GitHub Secrets (repo Settings → Secrets → Actions):
-#   OZONE_VERIFY_URL          https://your-project.vercel.app/api/verify
-#   OZONE_WEBSITE_URL         https://your-project.vercel.app
-#   OZONE_GITHUB_RELEASE_URL  https://github.com/you/OzoneMaster/releases/latest
+#   OZONE_VERIFY_URL          https://ozonemaster-backend.vercel.app/api/verify/license
+#   OZONE_WEBSITE_URL         https://ozonemaster.in
+#   OZONE_GITHUB_RELEASE_URL  https://github.com/pratham1kruk/OzoneMaster_Public_Release/releases/latest
 #   RELEASE_TOKEN             GitHub PAT with contents:write on OzoneMaster_Public_Release
 # ================================================================
 on:
@@ -106,7 +106,9 @@ jobs:
 
       - name: Save SHA
         shell: pwsh
-        run: "${{ steps.sha.outputs.sha256 }}" | Out-File win_sha256.txt
+        run: |
+          "${{ steps.sha.outputs.sha256 }}" | Out-File win_sha256.txt
+
       - uses: actions/upload-artifact@v4
         with:
           name: win-sha
@@ -196,6 +198,7 @@ jobs:
         run: |
           echo "${{ steps.sha.outputs.tar_sha }}" > linux_tar_sha256.txt
           echo "${{ steps.sha.outputs.deb_sha }}" > linux_deb_sha256.txt
+
       - uses: actions/upload-artifact@v4
         with:
           name: linux-sha
@@ -233,24 +236,33 @@ jobs:
       - name: Read checksums
         id: sums
         run: |
-          win=$(cat _assets/win-sha/win_sha256.txt          | tr -d '[:space:]')
-          tar=$(cat _assets/linux-sha/linux_tar_sha256.txt  | tr -d '[:space:]')
-          deb=$(cat _assets/linux-sha/linux_deb_sha256.txt  | tr -d '[:space:]')
+          win=$(cat _assets/win-sha/win_sha256.txt         | tr -d '[:space:]')
+          tar=$(cat _assets/linux-sha/linux_tar_sha256.txt | tr -d '[:space:]')
+          deb=$(cat _assets/linux-sha/linux_deb_sha256.txt | tr -d '[:space:]')
           echo "win=${win}" >> $GITHUB_OUTPUT
           echo "tar=${tar}" >> $GITHUB_OUTPUT
           echo "deb=${deb}" >> $GITHUB_OUTPUT
 
       - name: Build release notes
+        env:
+          VER: ${{ steps.ver.outputs.version }}
+          WIN: ${{ steps.sums.outputs.win }}
+          TAR: ${{ steps.sums.outputs.tar }}
+          DEB: ${{ steps.sums.outputs.deb }}
         run: |
-          VER="${{ steps.ver.outputs.version }}"
-          WIN="${{ steps.sums.outputs.win }}"
-          TAR="${{ steps.sums.outputs.tar }}"
-          DEB="${{ steps.sums.outputs.deb }}"
+          python3 - <<'PYEOF'
+          import os, re, pathlib
 
-          NOTES=$(awk '/^## /{n++} n==1{print} n==2{exit}' CHANGELOG.md | tail -n +2)
+          ver = os.environ["VER"]
+          win = os.environ["WIN"]
+          tar = os.environ["TAR"]
+          deb = os.environ["DEB"]
 
-          cat > release_body.md << BODY
-          ${NOTES}
+          changelog = pathlib.Path("CHANGELOG.md").read_text()
+          sections  = re.split(r"(?=^## )", changelog, flags=re.MULTILINE)
+          notes     = sections[1].split("\n", 1)[1].strip() if len(sections) > 1 else ""
+
+          body = f"""{notes}
 
           ---
 
@@ -258,33 +270,38 @@ jobs:
 
           | File | Platform | SHA-256 |
           |------|----------|---------|
-          | \`OzoneMaster-v${VER}-setup.exe\` | Windows 10+ x64 | \`${WIN}\` |
-          | \`OzoneMaster-v${VER}-linux.tar.gz\` | Linux (any distro) | \`${TAR}\` |
-          | \`OzoneMaster-v${VER}-amd64.deb\` | Debian / Ubuntu | \`${DEB}\` |
+          | `OzoneMaster-v{ver}-setup.exe` | Windows 10+ x64 | `{win}` |
+          | `OzoneMaster-v{ver}-linux.tar.gz` | Linux (any distro) | `{tar}` |
+          | `OzoneMaster-v{ver}-amd64.deb` | Debian / Ubuntu | `{deb}` |
 
           ---
 
           ### Install
 
           **Windows**
-          Run \`OzoneMaster-v${VER}-setup.exe\` — UAC prompt is expected (disk compaction requires admin).
+          Run `OzoneMaster-v{ver}-setup.exe` — UAC prompt is expected (disk compaction requires admin).
 
           **Linux — any distro**
-          \`\`\`bash
-          tar -xzf OzoneMaster-v${VER}-linux.tar.gz
-          sudo bash OzoneMaster-v${VER}-linux/install.sh
-          \`\`\`
+          ```bash
+          tar -xzf OzoneMaster-v{ver}-linux.tar.gz
+          sudo bash OzoneMaster-v{ver}-linux/install.sh
+          ```
 
           **Debian / Ubuntu**
-          \`\`\`bash
-          sudo dpkg -i OzoneMaster-v${VER}-amd64.deb
+          ```bash
+          sudo dpkg -i OzoneMaster-v{ver}-amd64.deb
           sudo apt-get install -f
-          \`\`\`
+          ```
 
           ---
 
-          > **Your data is safe.** Credentials, Pro token, and history live in \`~/.ozonemaster/\` (\`%APPDATA%\\OzoneMaster\` on Windows) and are **never touched** by the installer, updater, or uninstaller.
-          BODY
+          > **Your data is safe.** Credentials, Pro token, and history live in `~/.ozonemaster/` \
+          (`%APPDATA%\\OzoneMaster` on Windows) and are **never touched** by the installer, updater, or uninstaller.
+          """
+
+          pathlib.Path("release_body.md").write_text(body)
+          print("release_body.md written successfully")
+          PYEOF
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
