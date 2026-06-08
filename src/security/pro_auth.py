@@ -4,21 +4,18 @@ src/security/pro_auth.py
 Pro tier cloud authentication for OzoneMaster.
 
 Token files (all in ~/.ozonemaster/):
-  pro_token.json     — offline license token (up to 7 days)
-  session.json       — access_token + refresh_token (24h / long-lived)
+  pro_token.json  — offline license token (up to 7 days)
+  session.json    — access_token + refresh_token
 
-Full login flow (called from ProLoginDialog in update_dialog.py):
-  1. POST /api/auth/login  → access_token + offline_token + user info
-  2. If device not registered: POST /api/verify/device  → upload RSA pubkey
-  3. Store offline_token locally
+Token stores both:
+  "tier": "pro" | "free"           ← used by is_pro() check
+  "plan": "monthly"|"quarterly"|   ← used for display / expiry info
+          "yearly"|"free"
 
-License verify flow (called every Update mode entry):
-  1. Check cached offline_token — if valid and not near expiry → done
-  2. If access_token valid: POST /api/verify/license (RSA-signed) → new offline_token
-  3. If access_token expired: refresh via /api/auth/refresh
-  4. Fall back to cached offline_token if server unreachable
-
-Backend URL comes from runtime_config (registry / /etc file) — never hardcoded.
+Fix (2026-06-07):
+  - tier always stored as "pro"/"free" so is_pro() works for all plans
+  - plan stored separately for display (monthly/quarterly/yearly)
+  - is_pro() checks tier not in ("free", "")
 ──────────────────────────────────────────────────────────────
 """
 
@@ -43,9 +40,9 @@ from src.security.device_auth import (
 
 
 # ── Paths ─────────────────────────────────────────────────────
-_BASE_DIR      = Path.home() / ".ozonemaster"
-_TOKEN_FILE    = _BASE_DIR / "pro_token.json"
-_SESSION_FILE  = _BASE_DIR / "session.json"
+_BASE_DIR   = Path.home() / ".ozonemaster"
+_TOKEN_FILE = _BASE_DIR / "pro_token.json"
+_SESSION_FILE = _BASE_DIR / "session.json"
 
 TOKEN_TTL_DAYS              = 7
 TOKEN_REFRESH_THRESHOLD_HRS = 24
@@ -54,17 +51,10 @@ TOKEN_REFRESH_THRESHOLD_HRS = 24
 # ── Helpers ───────────────────────────────────────────────────
 
 def _backend_base() -> str:
-    """
-    Derive the backend base URL from the VerifyEndpoint config value.
-    e.g. https://ozonemaster-backend.vercel.app/api/verify/license
-      →  https://ozonemaster-backend.vercel.app
-    """
     ep = verify_endpoint()
-    # Strip known path suffixes
     for suffix in ["/api/verify/license", "/api/verify", "/api/auth/login", "/api"]:
         if ep.endswith(suffix):
             return ep[: -len(suffix)]
-    # If none match, strip everything after the third slash
     parts = ep.split("/")
     return "/".join(parts[:3]) if len(parts) >= 3 else ep
 
@@ -108,16 +98,29 @@ def _needs_refresh(data: dict) -> bool:
     return exp < datetime.now(timezone.utc) + timedelta(hours=TOKEN_REFRESH_THRESHOLD_HRS)
 
 
+def _make_token_payload(is_pro: bool, plan: str, offline_token: str,
+                        offline_exp: str, email: str) -> dict:
+    """
+    Build the token payload to save locally.
+    tier is always "pro" or "free" — used by is_pro().
+    plan is the actual plan name — used for display.
+    """
+    tier = "pro" if is_pro else "free"
+    return {
+        "token":      offline_token,
+        "tier":       tier,
+        "plan":       plan if plan else tier,
+        "expires_at": offline_exp,
+        "email":      email,
+    }
+
+
 # ── HTTP helpers ──────────────────────────────────────────────
 
-def _post(url: str, body: dict,
-           access_token: str | None = None,
-           sign: bool = False,
-           timeout: int = 15) -> dict | None:
-    """POST JSON to url. Returns parsed response or None on error."""
+def _post(url: str, body: dict, access_token: str | None = None,
+          sign: bool = False, timeout: int = 15) -> dict | None:
     log      = OzoneLogger.get()
     body_str = json.dumps(body)
-
     headers: dict[str, str] = {
         "Content-Type": "application/json",
         "User-Agent":   "OzoneMaster/1",
@@ -126,18 +129,15 @@ def _post(url: str, body: dict,
         headers["Authorization"] = f"Bearer {access_token}"
     if sign:
         headers.update(sign_request(body_str))
-
     try:
         req = urllib.request.Request(
-            url, data=body_str.encode(),
-            headers=headers, method="POST",
+            url, data=body_str.encode(), headers=headers, method="POST"
         )
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read().decode())
     except urllib.error.HTTPError as e:
         try:
-            err_body = json.loads(e.read().decode())
-            msg = err_body.get("error", e.reason)
+            msg = json.loads(e.read().decode()).get("error", e.reason)
         except Exception:
             msg = e.reason
         log.warn(f"API {url.split('/')[-1]} HTTP {e.code}: {msg}")
@@ -147,22 +147,7 @@ def _post(url: str, body: dict,
         return None
 
 
-def _get(url: str, access_token: str, timeout: int = 15) -> dict | None:
-    log = OzoneLogger.get()
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "User-Agent":    "OzoneMaster/1",
-    }
-    try:
-        req = urllib.request.Request(url, headers=headers, method="GET")
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read().decode())
-    except Exception as e:
-        log.warn(f"GET {url.split('/')[-1]} error: {e}")
-        return None
-
-
-# ── Session (access_token + refresh_token) ────────────────────
+# ── Session ───────────────────────────────────────────────────
 
 def _save_session(data: dict):
     _save(_SESSION_FILE, data)
@@ -180,10 +165,6 @@ def _access_token_valid() -> bool:
 
 
 def _refresh_access_token() -> str | None:
-    """
-    Use refresh_token to get a new access_token.
-    Returns new access_token or None if refresh failed.
-    """
     log     = OzoneLogger.get()
     session = _load_session()
     if not session or not session.get("refresh_token"):
@@ -200,14 +181,18 @@ def _refresh_access_token() -> str | None:
         session["access_expires_at"] = result.get("access_expires_at", "")
         if result.get("refresh_token"):
             session["refresh_token"] = result["refresh_token"]
-        # Update offline token if returned
+
+        is_pro_flag = result.get("is_pro", False)
+        plan        = result.get("plan", "free")
+
         if result.get("offline_token"):
-            _save(_TOKEN_FILE, {
-                "token":      result["offline_token"],
-                "tier":       result.get("plan", "free"),
-                "expires_at": result.get("offline_expiry", ""),
-                "email":      session.get("email", ""),
-            })
+            _save(_TOKEN_FILE, _make_token_payload(
+                is_pro    = is_pro_flag,
+                plan      = plan,
+                offline_token = result["offline_token"],
+                offline_exp   = result.get("offline_expiry", ""),
+                email     = session.get("email", ""),
+            ))
         _save_session(session)
         log.ok("Access token refreshed")
         return result["access_token"]
@@ -217,7 +202,6 @@ def _refresh_access_token() -> str | None:
 
 
 def _get_valid_access_token() -> str | None:
-    """Return a valid access token, refreshing if needed."""
     session = _load_session()
     if not session:
         return None
@@ -230,14 +214,9 @@ def _get_valid_access_token() -> str | None:
 
 def login(email: str, password: str, app_version: str = "") -> tuple[bool, str, str]:
     """
-    Authenticate with the backend using email + password.
-
+    Authenticate with the backend.
     Returns (success, tier, message).
-
-    On success:
-      - Saves session (access_token, refresh_token) to session.json
-      - Saves offline_token to pro_token.json
-      - Registers device if not already registered
+    tier is always "pro" or "free".
     """
     log = OzoneLogger.get()
     log.info("Logging in to OzoneMaster backend…")
@@ -253,7 +232,6 @@ def login(email: str, password: str, app_version: str = "") -> tuple[bool, str, 
 
     if not result:
         return False, "free", "Login failed — check email and password"
-
     if "error" in result:
         return False, "free", result["error"]
 
@@ -262,66 +240,56 @@ def login(email: str, password: str, app_version: str = "") -> tuple[bool, str, 
     offline_token = result.get("offline_token", "")
     offline_exp   = result.get("offline_expiry", "")
     user          = result.get("user", {})
-    tier          = user.get("plan", "free")
-    is_pro        = user.get("is_pro", False)
+    is_pro_flag   = user.get("is_pro", False)
+    plan          = user.get("plan", "free")   # "monthly"/"quarterly"/"yearly"/"free"
     email_addr    = user.get("email", email)
+
+    # tier is always "pro" or "free" for is_pro() check
+    tier = "pro" if is_pro_flag else "free"
 
     if not access_token:
         return False, "free", "No access token returned"
 
-    # Save session
     _save_session({
         "access_token":      access_token,
         "refresh_token":     refresh_token,
-        "access_expires_at": "",   # set when refresh gives us expiry
+        "access_expires_at": "",
         "email":             email_addr,
         "user_id":           user.get("id", ""),
     })
 
-    # Save offline token
     if offline_token:
-        _save(_TOKEN_FILE, {
-            "token":      offline_token,
-            "tier":       tier if is_pro else "free",
-            "expires_at": offline_exp,
-            "email":      email_addr,
-        })
+        _save(_TOKEN_FILE, _make_token_payload(
+            is_pro        = is_pro_flag,
+            plan          = plan,
+            offline_token = offline_token,
+            offline_exp   = offline_exp,
+            email         = email_addr,
+        ))
 
-    log.ok(f"Login successful — tier: {tier}")
+    log.ok(f"Login successful — tier: {tier} ({plan})")
 
-    # Register device if needed
     if not is_registered():
         backend = _backend_base()
         register_device(access_token, backend, app_version)
 
-    return True, tier if is_pro else "free", "Login successful"
+    return True, tier, "Login successful"
 
 
 # ── License verify ────────────────────────────────────────────
 
 def verify_license(app_version: str = "") -> tuple[bool, str]:
     """
-    Verify Pro license with the backend (requires internet).
-    Called every time the app enters Update mode.
-
-    Returns (success, tier).
-
-    Logic:
-      1. If offline token valid and not near expiry → skip (no network)
-      2. Get valid access token (refresh if needed)
-      3. POST /api/verify/license (RSA-signed)
-      4. Update offline token
-      5. If network fails → fall back to cached offline token
+    Verify Pro license with backend.
+    Returns (success, tier) — tier is "pro" or "free".
     """
     log    = OzoneLogger.get()
     cached = _load(_TOKEN_FILE)
 
-    # Still valid and not near expiry — no network call needed
     if cached and _is_valid_token(cached) and not _needs_refresh(cached):
-        log.info(f"Offline token cached — tier: {cached['tier']}")
+        log.info(f"Offline token cached — tier: {cached['tier']} ({cached.get('plan', '')})")
         return True, cached["tier"]
 
-    # Get valid access token
     access_token = _get_valid_access_token()
     if not access_token:
         log.warn("No valid access token — cannot verify license")
@@ -330,9 +298,9 @@ def verify_license(app_version: str = "") -> tuple[bool, str]:
             return True, cached.get("tier", "free")
         return False, "free"
 
-    device_id  = get_device_id()
-    body       = {"device_id": device_id, "app_version": app_version}
-    body_str   = json.dumps(body)
+    device_id = get_device_id()
+    body      = {"device_id": device_id, "app_version": app_version}
+    body_str  = json.dumps(body)
 
     headers: dict[str, str] = {
         "Content-Type":  "application/json",
@@ -353,22 +321,23 @@ def verify_license(app_version: str = "") -> tuple[bool, str]:
         with urllib.request.urlopen(req, timeout=15) as r:
             result = json.loads(r.read().decode())
 
-        tier          = result.get("plan", "free")
-        is_pro        = result.get("is_pro", False)
+        is_pro_flag   = result.get("is_pro", False)
+        plan          = result.get("plan", "free")
         offline_token = result.get("offline_token", "")
         offline_exp   = result.get("offline_expiry", "")
+        final_tier    = "pro" if is_pro_flag else "free"
 
         if offline_token:
             session = _load_session()
-            _save(_TOKEN_FILE, {
-                "token":      offline_token,
-                "tier":       tier if is_pro else "free",
-                "expires_at": offline_exp,
-                "email":      session.get("email", "") if session else "",
-            })
+            _save(_TOKEN_FILE, _make_token_payload(
+                is_pro        = is_pro_flag,
+                plan          = plan,
+                offline_token = offline_token,
+                offline_exp   = offline_exp,
+                email         = session.get("email", "") if session else "",
+            ))
 
-        final_tier = tier if is_pro else "free"
-        log.ok(f"License verified — tier: {final_tier}")
+        log.ok(f"License verified — tier: {final_tier} ({plan})")
         return True, final_tier
 
     except urllib.error.HTTPError as e:
@@ -376,7 +345,6 @@ def verify_license(app_version: str = "") -> tuple[bool, str]:
     except Exception as e:
         log.warn(f"License verify error: {e}")
 
-    # Fall back to cached
     if cached and _is_valid_token(cached):
         log.warn("Server unreachable — using cached offline token")
         return True, cached.get("tier", "free")
@@ -394,8 +362,20 @@ def get_cached_tier() -> str:
     return "free"
 
 
+def get_cached_plan() -> str:
+    """
+    Return the actual plan name: 'monthly', 'quarterly', 'yearly', or 'free'.
+    Use for display purposes. Use is_pro() for feature gating.
+    """
+    data = _load(_TOKEN_FILE)
+    if data and _is_valid_token(data):
+        return data.get("plan") or data.get("tier", "free")
+    return "free"
+
+
 def is_pro() -> bool:
-    return get_cached_tier() == "pro"
+    """True if user has any active paid subscription."""
+    return get_cached_tier() not in ("free", "")
 
 
 def token_expiry_info() -> tuple[bool, Optional[datetime]]:
@@ -413,7 +393,6 @@ def token_email() -> str | None:
 
 
 def is_logged_in() -> bool:
-    """True if we have any session (access or offline token)."""
     session = _load_session()
     if session and session.get("access_token"):
         return True

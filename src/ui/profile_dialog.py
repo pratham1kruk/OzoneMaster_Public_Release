@@ -1,14 +1,17 @@
 """
-ui/profile_dialog.py — Update profile (username, password) dialog.
+src/ui/profile_dialog.py
+──────────────────────────────────────────────────────────────
+Profile dialog — shows local app account and linked web account.
 
-Validates:
-  - Current password must match before any change is allowed
-  - New password minimum 10 chars
-  - Username cannot be empty
-  - TOTP code required to confirm identity before saving
-
-Changes are written to ~/.ozonemaster/credentials.json with same
-PBKDF2-SHA256 hashing as initial setup.
+Sections:
+  1. Local app account (username, MFA status, RSA key)
+     - Update username (requires current password + TOTP)
+     - Update local password (requires current password + TOTP)
+  2. Web account (email, tier, expiry, phone verified)
+     - Read from cached pro_token.json / session.json
+     - Link to ozonemaster.in/dashboard for web changes
+  3. Registered device info (device ID, OS, registration status)
+──────────────────────────────────────────────────────────────
 """
 
 from __future__ import annotations
@@ -16,79 +19,208 @@ from pathlib import Path
 
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QLineEdit, QFormLayout, QProgressBar, QFrame,
+    QLineEdit, QFormLayout, QProgressBar, QFrame, QGroupBox,
+    QScrollArea, QWidget,
 )
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QFont, QDesktopServices
+from PySide6.QtCore import QUrl
 
 
-def _h(text: str) -> QLabel:
-    l = QLabel(text); f = l.font()
-    f.setPointSize(13); f.setWeight(QFont.Weight.Medium)
-    l.setFont(f); l.setStyleSheet("color:#e2e2e0;"); return l
+# ── Style helpers ─────────────────────────────────────────────
+
+_BG     = "#1a1a1e"
+_CARD   = "#1e1e26"
+_BORDER = "#2e2e3e"
+_TEXT   = "#e2e2e0"
+_MUTED  = "#888884"
+_ACCENT = "#1D9E75"
+_BLUE   = "#7ab4f8"
+_GOLD   = "#E59F00"
+_DANGER = "#f07070"
+
+
+def _h(text: str, size: int = 13) -> QLabel:
+    l = QLabel(text)
+    f = l.font()
+    f.setPointSize(size)
+    f.setWeight(QFont.Weight.Medium)
+    l.setFont(f)
+    l.setStyleSheet(f"color:{_TEXT};")
+    return l
+
 
 def _body(text: str) -> QLabel:
-    l = QLabel(text); l.setWordWrap(True)
-    l.setStyleSheet("color:#888884;font-size:12px;"); return l
+    l = QLabel(text)
+    l.setWordWrap(True)
+    l.setStyleSheet(f"color:{_MUTED};font-size:12px;")
+    return l
+
+
+def _val(text: str, color: str = _TEXT) -> QLabel:
+    l = QLabel(text)
+    l.setStyleSheet(f"color:{color};font-size:12px;font-weight:600;")
+    l.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    return l
+
 
 def _divider() -> QFrame:
-    f = QFrame(); f.setFrameShape(QFrame.Shape.HLine)
-    f.setStyleSheet("color:#2a2a30;"); return f
+    f = QFrame()
+    f.setFrameShape(QFrame.Shape.HLine)
+    f.setStyleSheet(f"color:{_BORDER};")
+    return f
 
-def _inp(placeholder: str = "", password: bool = False) -> QLineEdit:
-    e = QLineEdit(); e.setPlaceholderText(placeholder)
-    e.setMinimumHeight(34)
-    if password: e.setEchoMode(QLineEdit.EchoMode.Password)
-    return e
 
-def _btn(text: str, primary: bool = False, danger: bool = False) -> QPushButton:
+def _grp(title: str) -> QGroupBox:
+    g = QGroupBox(title)
+    g.setStyleSheet(
+        f"QGroupBox{{color:{_MUTED};font-size:11px;"
+        f"border:1px solid {_BORDER};border-radius:6px;"
+        f"margin-top:6px;padding-top:12px;}}"
+        f"QGroupBox::title{{subcontrol-origin:margin;"
+        f"subcontrol-position:top left;padding:0 6px;}}"
+    )
+    return g
+
+
+def _btn(text: str, primary: bool = False, danger: bool = False,
+         small: bool = False) -> QPushButton:
     b = QPushButton(text)
+    pad = "4px 10px" if small else "6px 16px"
     if primary:
         b.setStyleSheet(
-            "background:#1a3060;color:#7ab4f8;border:1px solid #2a5090;"
-            "border-radius:5px;padding:7px 20px;font-size:12px;"
+            f"background:#1a3060;color:{_BLUE};border:1px solid #2a5090;"
+            f"border-radius:5px;padding:{pad};font-size:12px;"
         )
     elif danger:
         b.setStyleSheet(
-            "background:#3a1010;color:#f07070;border:1px solid #6a2020;"
-            "border-radius:5px;padding:7px 20px;font-size:12px;"
+            f"background:#3a1010;color:{_DANGER};border:1px solid #6a2020;"
+            f"border-radius:5px;padding:{pad};font-size:12px;"
         )
     else:
         b.setStyleSheet(
-            "background:#222230;color:#c8c8c4;border:1px solid #2e2e3e;"
-            "border-radius:5px;padding:7px 20px;font-size:12px;"
+            f"background:#222230;color:#c8c8c4;border:1px solid {_BORDER};"
+            f"border-radius:5px;padding:{pad};font-size:12px;"
         )
     return b
 
 
-class UpdateProfileDialog(QDialog):
+def _inp(placeholder: str = "", password: bool = False) -> QLineEdit:
+    e = QLineEdit()
+    e.setPlaceholderText(placeholder)
+    e.setMinimumHeight(34)
+    e.setStyleSheet(
+        f"background:#111114;color:{_TEXT};border:1px solid {_BORDER};"
+        "border-radius:5px;padding:6px 10px;font-size:12px;"
+    )
+    if password:
+        e.setEchoMode(QLineEdit.EchoMode.Password)
+    return e
+
+
+def _row_kv(label: str, value: str, value_color: str = _TEXT) -> QHBoxLayout:
+    row = QHBoxLayout()
+    lbl = QLabel(label)
+    lbl.setStyleSheet(f"color:{_MUTED};font-size:11px;min-width:130px;")
+    val = QLabel(value)
+    val.setStyleSheet(f"color:{value_color};font-size:12px;font-weight:600;")
+    val.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    row.addWidget(lbl)
+    row.addWidget(val, 1)
+    return row
+
+
+# ── Main dialog ───────────────────────────────────────────────
+
+class ProfileDialog(QDialog):
+    """
+    Full profile view combining local app account and linked web account.
+    Replaces the old UpdateProfileDialog.
+    """
+
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Update profile")
-        self.setMinimumWidth(400)
+        self.setWindowTitle("Profile")
+        self.setMinimumWidth(500)
+        self.setMinimumHeight(580)
+        self.setStyleSheet(f"QDialog{{background:{_BG};}}")
+        self._err_lbl = QLabel("")
+        self._err_lbl.setStyleSheet(f"font-size:11px;color:{_DANGER};")
+        self._err_lbl.setWordWrap(True)
         self._build_ui()
 
     def _build_ui(self):
-        from src.security.mfa import load_credentials, Session
+        from src.security.mfa import load_credentials, Session, keypair_exists
+        from src.security.pro_auth import (
+            get_cached_tier, get_cached_plan, token_expiry_info, token_email, is_pro
+        )
+        from src.security.device_auth import get_device_id, get_device_name, get_os, is_registered
+        from src.security.runtime_config import website_url
+        import platform
 
-        creds    = load_credentials() or {}
-        username = creds.get("username", "")
+        creds          = load_credentials() or {}
+        username       = creds.get("username", "—")
+        has_keypair    = keypair_exists()
+        authenticated  = Session.is_authenticated()
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(28, 28, 28, 20)
-        root.setSpacing(12)
+        tier           = get_cached_tier()
+        plan           = get_cached_plan()
+        valid, expiry  = token_expiry_info()
+        web_email      = token_email() or "Not linked"
+        device_id      = get_device_id()
+        device_name    = get_device_name()
+        device_os      = get_os()
+        registered     = is_registered()
+        web_url        = website_url()
 
-        root.addWidget(_h("👤  Update profile"))
-        root.addWidget(_body(
-            "Enter your current password and TOTP code to verify your identity "
-            "before making any changes."
-        ))
-        root.addWidget(_divider())
+        # ── Outer layout with scroll ──────────────────────────
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
 
-        form = QFormLayout(); form.setSpacing(10)
-        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        # Header
+        header = QWidget()
+        header.setStyleSheet(f"background:{_CARD};border-bottom:1px solid {_BORDER};")
+        h_lay = QHBoxLayout(header)
+        h_lay.setContentsMargins(24, 16, 24, 16)
+        title = QLabel("👤  Profile")
+        title.setStyleSheet(f"font-size:16px;font-weight:700;color:{_TEXT};")
+        h_lay.addWidget(title)
+        h_lay.addStretch()
+        outer.addWidget(header)
 
-        # Current credentials verification
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setStyleSheet(f"QScrollArea{{border:none;background:{_BG};}}")
+
+        content = QWidget()
+        content.setStyleSheet(f"background:{_BG};")
+        root = QVBoxLayout(content)
+        root.setContentsMargins(24, 20, 24, 24)
+        root.setSpacing(16)
+
+        # ── Section 1: Local App Account ──────────────────────
+        local_grp = _grp("Local App Account")
+        ll = QVBoxLayout(local_grp)
+        ll.setSpacing(8)
+
+        ll.addLayout(_row_kv("Username", username))
+        ll.addLayout(_row_kv("Session",
+            f"✓ Authenticated as {username}" if authenticated else "✗ Not authenticated",
+            _ACCENT if authenticated else _DANGER))
+        ll.addLayout(_row_kv("Password hash", "PBKDF2-SHA256 (480,000 itr)", _MUTED))
+        ll.addLayout(_row_kv("TOTP MFA", "✓ Active (RFC 6238)", _ACCENT))
+        ll.addLayout(_row_kv("RSA-4096 key",
+            "✓ Present" if has_keypair else "⚠ Not generated",
+            _ACCENT if has_keypair else _GOLD))
+
+        ll.addWidget(_divider())
+
+        # Update username / password sub-form
+        lbl_edit = QLabel("Update credentials  (current password + TOTP required)")
+        lbl_edit.setStyleSheet(f"color:{_MUTED};font-size:11px;margin-top:4px;")
+        ll.addWidget(lbl_edit)
+
         self._curr_pass = _inp("Current password", password=True)
         self._curr_totp = _inp("6-digit TOTP code")
         self._curr_totp.setMaxLength(6)
@@ -96,25 +228,10 @@ class UpdateProfileDialog(QDialog):
             lambda t: self._curr_totp.setText("".join(c for c in t if c.isdigit()))
             if any(not c.isdigit() for c in t) else None
         )
-        form.addRow("Current password", self._curr_pass)
-        form.addRow("MFA code", self._curr_totp)
-        root.addLayout(form)
-
-        root.addWidget(_divider())
-        root.addWidget(_body("New values (leave blank to keep unchanged):"))
-
-        form2 = QFormLayout(); form2.setSpacing(10)
-        form2.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
-
-        self._new_user = _inp(f"New username  (current: {username})")
+        self._new_user = _inp(f"New username (leave blank to keep: {username})")
         self._new_pass = _inp("New password (min 10 chars)", password=True)
         self._new_conf = _inp("Confirm new password", password=True)
-        form2.addRow("New username", self._new_user)
-        form2.addRow("New password", self._new_pass)
-        form2.addRow("Confirm", self._new_conf)
-        root.addLayout(form2)
 
-        # Password strength bar
         self._str_bar = QProgressBar()
         self._str_bar.setRange(0, 4); self._str_bar.setValue(0)
         self._str_bar.setFixedHeight(4); self._str_bar.setTextVisible(False)
@@ -124,21 +241,93 @@ class UpdateProfileDialog(QDialog):
         )
         self._str_lbl = QLabel("")
         self._str_lbl.setStyleSheet("font-size:10px;color:#666;")
-        root.addWidget(self._str_bar)
-        root.addWidget(self._str_lbl)
         self._new_pass.textChanged.connect(self._update_strength)
 
-        self._err_lbl = QLabel("")
-        self._err_lbl.setStyleSheet("font-size:11px;color:#dc3545;")
-        self._err_lbl.setWordWrap(True)
-        root.addWidget(self._err_lbl)
+        for w in [self._curr_pass, self._curr_totp, self._new_user,
+                  self._new_pass, self._new_conf, self._str_bar, self._str_lbl]:
+            ll.addWidget(w)
 
-        row = QHBoxLayout(); row.addStretch()
-        bc = _btn("Cancel"); bc.clicked.connect(self.reject); row.addWidget(bc)
-        bs = _btn("Save changes", primary=True)
-        bs.clicked.connect(self._save)
-        row.addWidget(bs)
-        root.addLayout(row)
+        ll.addWidget(self._err_lbl)
+
+        btn_row = QHBoxLayout(); btn_row.addStretch()
+        save_btn = _btn("Save changes", primary=True)
+        save_btn.clicked.connect(self._save_local)
+        btn_row.addWidget(save_btn)
+        ll.addLayout(btn_row)
+
+        root.addWidget(local_grp)
+
+        # ── Section 2: Web Account ────────────────────────────
+        web_grp = _grp("Web Account (ozonemaster.in)")
+        wl = QVBoxLayout(web_grp)
+        wl.setSpacing(8)
+
+        tier_color = _ACCENT if tier == "pro" else _MUTED
+        plan_labels = {
+            "monthly":   "● PRO  Monthly",
+            "quarterly": "● PRO  Quarterly",
+            "yearly":    "● PRO  Yearly",
+        }
+        tier_text = plan_labels.get(plan, "● PRO") if tier == "pro" else "● FREE"
+        wl.addLayout(_row_kv("Email",       web_email))
+        wl.addLayout(_row_kv("Plan",        tier_text, tier_color))
+
+        if valid and expiry:
+            from datetime import timezone
+            from datetime import datetime
+            days = (expiry - datetime.now(timezone.utc)).days
+            col  = _ACCENT if days > 1 else _GOLD
+            exp_str = f"{expiry.strftime('%d %b %Y')} ({days}d remaining)"
+            wl.addLayout(_row_kv("Expires", exp_str, col))
+        else:
+            wl.addLayout(_row_kv("Expires", "No active token", _MUTED))
+
+        wl.addWidget(_divider())
+
+        web_note = _body(
+            "To update email, password, or payment details, visit your web dashboard. "
+            "Changes made there sync to the app on next Update mode entry."
+        )
+        wl.addWidget(web_note)
+
+        btn_web_row = QHBoxLayout()
+        btn_dash = _btn("Open web dashboard ↗", primary=True)
+        btn_dash.clicked.connect(lambda: QDesktopServices.openUrl(
+            QUrl(f"{web_url}/dashboard")
+        ))
+        btn_web_row.addStretch()
+        btn_web_row.addWidget(btn_dash)
+        wl.addLayout(btn_web_row)
+
+        root.addWidget(web_grp)
+
+        # ── Section 3: Registered Device ─────────────────────
+        dev_grp = _grp("This Device")
+        dl = QVBoxLayout(dev_grp)
+        dl.setSpacing(8)
+
+        dl.addLayout(_row_kv("Device ID",   device_id[:24] + "…"))
+        dl.addLayout(_row_kv("Device name", device_name))
+        dl.addLayout(_row_kv("OS",          device_os.capitalize()))
+        dl.addLayout(_row_kv("Registered",
+            "✓ Registered with backend" if registered else "⚠ Not yet registered",
+            _ACCENT if registered else _GOLD))
+
+        root.addWidget(dev_grp)
+
+        root.addStretch()
+
+        # ── Bottom close button ───────────────────────────────
+        close_row = QHBoxLayout(); close_row.addStretch()
+        close_btn = _btn("Close")
+        close_btn.clicked.connect(self.accept)
+        close_row.addWidget(close_btn)
+        root.addLayout(close_row)
+
+        scroll.setWidget(content)
+        outer.addWidget(scroll)
+
+    # ── Local credential update ───────────────────────────────
 
     def _update_strength(self, pwd: str):
         score = 0
@@ -156,7 +345,7 @@ class UpdateProfileDialog(QDialog):
         self._str_lbl.setText(labels[score] if pwd else "")
         self._str_lbl.setStyleSheet(f"font-size:10px;color:{colours[score]};")
 
-    def _save(self):
+    def _save_local(self):
         from src.security.mfa import (
             authenticate, load_credentials, _hash_password,
             _CRED_FILE, Session,
@@ -169,12 +358,12 @@ class UpdateProfileDialog(QDialog):
         new_pass  = self._new_pass.text()
         new_conf  = self._new_conf.text()
 
-        # Must provide current password + TOTP
+        self._err_lbl.setText("")
+
         if not curr_pass or not curr_totp:
             self._err_lbl.setText("Current password and TOTP code are required.")
             return
 
-        # Verify current credentials
         creds = load_credentials()
         if not creds:
             self._err_lbl.setText("No credentials on file.")
@@ -187,12 +376,10 @@ class UpdateProfileDialog(QDialog):
             self._curr_totp.clear()
             return
 
-        # Nothing to change?
         if not new_user and not new_pass:
             self._err_lbl.setText("Enter a new username or password to update.")
             return
 
-        # Validate new password
         if new_pass:
             if len(new_pass) < 10:
                 self._err_lbl.setText("New password must be at least 10 characters.")
@@ -201,14 +388,11 @@ class UpdateProfileDialog(QDialog):
                 self._err_lbl.setText("New passwords do not match.")
                 return
 
-        # Apply changes
         if new_user:
             creds["username"] = new_user
-
         if new_pass:
             creds["password"] = _hash_password(new_pass)
 
-        # Save
         _CRED_FILE.write_text(json.dumps(creds, indent=2), encoding="utf-8")
         os.chmod(_CRED_FILE, stat.S_IRUSR | stat.S_IWUSR)
 
@@ -221,7 +405,14 @@ class UpdateProfileDialog(QDialog):
         from PySide6.QtWidgets import QMessageBox
         QMessageBox.information(
             self, "Profile updated",
-            f"Profile updated successfully.\n"
-            f"Changes: {', '.join(changes)}"
+            f"Changes saved: {', '.join(changes)}"
         )
+        # Clear form
+        for w in [self._curr_pass, self._curr_totp, self._new_user,
+                  self._new_pass, self._new_conf]:
+            w.clear()
         self.accept()
+
+
+# ── Backwards-compatible alias so main_window.py import still works ──
+UpdateProfileDialog = ProfileDialog

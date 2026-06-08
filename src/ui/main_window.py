@@ -3,9 +3,9 @@
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QSplitter, QToolBar, QStatusBar,
     QLabel, QMenuBar, QMenu, QMessageBox, QDialog, QVBoxLayout,
-    QHBoxLayout, QPushButton, QScrollArea, QFrame,
+    QHBoxLayout, QPushButton, QScrollArea, QFrame, QApplication,
 )
-from PySide6.QtCore import Qt, QSize, QThread
+from PySide6.QtCore import Qt, QSize, QThread, Signal, QObject, QTimer
 from PySide6.QtGui import QAction
 from pathlib import Path
 
@@ -27,12 +27,76 @@ from src.security.network import NetworkMonitor
 from src.utils.platform import is_windows, is_linux, is_admin
 from src.version import APP_VERSION
 
-APP_VERSION = "1.0.0"
+# ─────────────────────────────────────────────────────────
+# Update mode background worker
+# ─────────────────────────────────────────────────────────
+
+class _UpdateModeSignals(QObject):
+    done = Signal(str)   # emits final tier
+
+
+class _UpdateModeWorker(QThread):
+    """
+    Runs pro_check (license verify) and update_check in the background
+    so the UI stays responsive while network calls happen.
+    """
+    def __init__(self, parent_widget):
+        super().__init__()
+        self.parent_widget = parent_widget
+        self.signals = _UpdateModeSignals()
+
+    def run(self):
+        from src.update.update_dialog import run_pro_check, run_update_check
+        tier = run_pro_check(parent=self.parent_widget)
+        run_update_check(parent=self.parent_widget)
+        self.signals.done.emit(tier)
 
 
 # ─────────────────────────────────────────────────────────
-# About sub-dialogs
+# Loading overlay — shown during mode switch
 # ─────────────────────────────────────────────────────────
+
+class _LoadingOverlay(QWidget):
+    def __init__(self, parent, message: str = "Switching mode…"):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
+        self.setStyleSheet("background:rgba(20,20,26,0.82);")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+
+        lay = QVBoxLayout(self)
+        lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        lbl = QLabel(message)
+        lbl.setStyleSheet("color:#e2e2e0;font-size:14px;font-weight:600;")
+        lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(lbl)
+
+        self._dots = QLabel("●")
+        self._dots.setStyleSheet("color:#1D9E75;font-size:20px;")
+        self._dots.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(self._dots)
+
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._animate)
+        self._timer.start(400)
+        self._step = 0
+
+        self.resize(parent.size())
+        self.show()
+        self.raise_()
+
+    def _animate(self):
+        dots = ["●", "● ●", "● ● ●", "● ●"]
+        self._dots.setText(dots[self._step % len(dots)])
+        self._step += 1
+
+    def dismiss(self):
+        self._timer.stop()
+        self.hide()
+        self.deleteLater()
+
+
+
 
 class VersionDialog(QDialog):
     """Shows what this version of OzoneMaster offers."""
@@ -331,7 +395,9 @@ class MainWindow(QMainWindow):
         self._mode = ""
         self._cfg  = load_settings()
         self._is_pro = self._cfg.get("version", "free") == "pro"
-
+        self._update_worker: "_UpdateModeWorker | None" = None
+        self._loading_overlay: "_LoadingOverlay | None" = None
+        self._auto_updating: bool = False
         self.setWindowTitle(f"OzoneMaster v{APP_VERSION}")
         self.setMinimumSize(920, 640)
         self.resize(1120, 720)
@@ -446,6 +512,13 @@ class MainWindow(QMainWindow):
         )
 
     def _guard_main_mode(self, action: str) -> bool:
+        if self._auto_updating:
+            QMessageBox.information(
+                self, f"{action} not available",
+                "OzoneMaster is currently checking for updates.\n\n"
+                "Please wait a moment and try again."
+            )
+            return False
         if self._mode != "main":
             QMessageBox.warning(
                 self, f"{action} blocked",
@@ -595,18 +668,20 @@ class MainWindow(QMainWindow):
 
     def _build_statusbar(self):
         sb = self.statusBar()
-        self.lbl_platform = QLabel(f"  {'Windows' if is_windows() else 'Linux'}")
-        self.lbl_mode     = QLabel("  Mode: —")
-        self.lbl_internet = QLabel("  🌐 Online  ")
-        self.lbl_admin    = QLabel("  🔓 Admin revoked  ")
-        self.lbl_version  = QLabel(
+        self.lbl_platform      = QLabel(f"  {'Windows' if is_windows() else 'Linux'}")
+        self.lbl_mode          = QLabel("  Mode: —")
+        self.lbl_internet      = QLabel("  🌐 Online  ")
+        self.lbl_admin         = QLabel("  🔓 Admin revoked  ")
+        self.lbl_version       = QLabel(
             f"  OzoneMaster v{APP_VERSION} {'Pro' if self._is_pro else 'Free'}  "
         )
+        self.lbl_update_status = QLabel("")   # shows "Checking for updates…" while _auto_updating
         for lbl in (self.lbl_platform, self.lbl_mode, self.lbl_internet,
                     self.lbl_admin, self.lbl_version):
             lbl.setStyleSheet("font-size:10px;color:#555;")
             sb.addWidget(lbl)
-        sb.addPermanentWidget(QLabel(""))
+        self.lbl_update_status.setStyleSheet("font-size:10px;color:#E59F00;")
+        sb.addPermanentWidget(self.lbl_update_status)
 
     # ─────────────────────────────────────────────────────────
     # Toolbar actions
@@ -805,23 +880,59 @@ class MainWindow(QMainWindow):
         ScheduleDialog(parent=self).exec()
 
     def _switch_mode(self):
+        # Show spinner immediately before the (potentially blocking) mode dialog
+        overlay = _LoadingOverlay(self, "Switching mode…")
+        QApplication.processEvents()
         self._prompt_mode()
+        overlay.dismiss()
 
     def _switch_update_mode(self):
+        overlay = _LoadingOverlay(self, "Switching to Update mode…")
+        QApplication.processEvents()
         apply_mode("update")
         self._mode = "update"
         self._apply_mode_ui()
+        overlay.dismiss()
         self._on_entered_update_mode()
 
     def _on_entered_update_mode(self):
-        """Called every time the app enters Update mode."""
-        from src.update.update_dialog import run_pro_check, run_update_check
+        """
+        Called every time the app enters Update mode.
+        Runs pro_check + update_check in a background thread so the UI
+        never freezes during network calls.
+        """
+        self._auto_updating = True
+
+        # Disable scan/optimize while update check is running
+        self.act_scan.setEnabled(False)
+        self.act_optimize.setEnabled(False)
+
+        # Show status bar indicator
+        self.lbl_update_status.setText("  ⟳ Checking for updates…  ")
+
+        # Show loading overlay so user knows something is happening
+        self._loading_overlay = _LoadingOverlay(self, "Entering Update mode…")
+
+        # Run pro check + update check in background
+        self._update_worker = _UpdateModeWorker(self)
+        self._update_worker.signals.done.connect(self._on_update_mode_done)
+        self._update_worker.start()
+
+    def _on_update_mode_done(self, tier: str):
+        """Called on the main thread when background update-mode work finishes."""
+        self._auto_updating = False
+
+        # Clear status bar indicator
+        self.lbl_update_status.setText("")
+
+        # Dismiss loading overlay
+        if self._loading_overlay:
+            self._loading_overlay.dismiss()
+            self._loading_overlay = None
+
+        # Scan/optimize stay disabled in update mode — _apply_mode_ui already handles this
+        # Sync tier into settings so validator and BrowserPanel see it
         from src.ui.dialogs import load_settings, save_settings
-
-        # 1. Pro check (shows dialog only if token missing / expiring)
-        tier = run_pro_check(parent=self)
-
-        # 2. Sync tier into settings so validator and BrowserPanel see it
         cfg = load_settings()
         if cfg.get("version") != tier:
             cfg["version"] = tier
@@ -833,9 +944,6 @@ class MainWindow(QMainWindow):
                 f"{'Pro' if self._is_pro else 'Free'}  "
             )
             self._log.ok(f"Tier updated: {tier.upper()}")
-
-        # 3. Update check (silent if no update / no network)
-        run_update_check(parent=self)
 
     def _health_check(self):
         from src.ui.health_dialog import DiskHealthDialog
@@ -854,8 +962,8 @@ class MainWindow(QMainWindow):
         SecurityDialog(parent=self).exec()
 
     def _update_profile(self):
-        from src.ui.profile_dialog import UpdateProfileDialog
-        UpdateProfileDialog(parent=self).exec()
+        from src.ui.profile_dialog import ProfileDialog
+        ProfileDialog(parent=self).exec()
 
     # ─────────────────────────────────────────────────────────
     # Close event
@@ -902,6 +1010,11 @@ class MainWindow(QMainWindow):
         if reply != QMessageBox.StandardButton.Yes:
             event.ignore()
             return
+
+        # Stop background update worker if still running
+        if self._update_worker and self._update_worker.isRunning():
+            self._update_worker.quit()
+            self._update_worker.wait(2000)
 
         try:
             if not PrivilegeState.internet_allowed():

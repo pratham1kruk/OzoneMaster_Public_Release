@@ -1,2 +1,2 @@
 # src/version.py
-APP_VERSION = "1.0.0-beta.1"
+APP_VERSION = "1.0.0-rc.1"
