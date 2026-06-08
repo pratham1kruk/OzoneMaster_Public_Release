@@ -156,6 +156,7 @@ class ProfileDialog(QDialog):
             token_email, is_pro, get_sub_expiry,
         )
         from src.security.device_auth import get_device_id, get_device_name, get_os, is_registered
+        from src.security.pro_auth import token_email as _token_email_for_reg
         from src.security.runtime_config import website_url
         import platform
 
@@ -172,7 +173,15 @@ class ProfileDialog(QDialog):
         device_id      = get_device_id()
         device_name    = get_device_name()
         device_os      = get_os()
-        registered     = is_registered()
+        # Check registration against current logged-in user
+        _session = _load(_SESSION_FILE) if '_load' in dir() else None
+        try:
+            from src.security.pro_auth import _load as _pro_load, _SESSION_FILE as _SF
+            _sess = _pro_load(_SF)
+            _uid  = _sess.get("user_id", "") if _sess else ""
+        except Exception:
+            _uid = ""
+        registered = is_registered(_uid if _uid else None)
         web_url        = website_url()
 
         # ── Outer layout with scroll ──────────────────────────

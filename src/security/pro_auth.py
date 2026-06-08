@@ -36,6 +36,7 @@ from src.security.runtime_config import verify_endpoint, website_url
 from src.security.device_auth import (
     get_device_id, get_device_name, get_os,
     sign_request, register_device, is_registered,
+    update_registration_user,
 )
 
 
@@ -272,11 +273,18 @@ def login(email: str, password: str, app_version: str = "") -> tuple[bool, str, 
             sub_expiry    = user.get("expiry_date", "") or "",
         ))
 
+    user_id = user.get("id", "")
     log.ok(f"Login successful — tier: {tier} ({plan})")
 
-    if not is_registered():
+    # Re-register if not registered OR if registered under a different account
+    if not is_registered(user_id):
         backend = _backend_base()
-        register_device(access_token, backend, app_version)
+        ok = register_device(access_token, backend, app_version)
+        if ok:
+            update_registration_user(user_id)
+    else:
+        # Already registered for this user — just update the stored user_id
+        update_registration_user(user_id)
 
     return True, tier, "Login successful"
 

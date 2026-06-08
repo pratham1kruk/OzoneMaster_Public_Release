@@ -172,9 +172,18 @@ def _sign_device_id(device_id: str) -> str:
 
 # ── Registration ──────────────────────────────────────────────
 
-def is_registered() -> bool:
+def is_registered(user_id: str | None = None) -> bool:
+    """
+    Returns True only if device is registered AND the stored user_id
+    matches the currently logged-in user.
+    If user_id is None, just checks the file exists.
+    """
     data = _load_json(_REG_FILE)
-    return bool(data and data.get("registered"))
+    if not data or not data.get("registered"):
+        return False
+    if user_id and data.get("user_id") != user_id:
+        return False
+    return True
 
 
 def register_device(access_token: str, backend_url: str,
@@ -243,6 +252,7 @@ def register_device(access_token: str, backend_url: str,
         _save_json(_REG_FILE, {
             "registered": True,
             "device_id":  device_id,
+            "user_id":    "",   # filled in by pro_auth after login
             "timestamp":  int(time.time()),
         })
         return True
@@ -257,6 +267,13 @@ def register_device(access_token: str, backend_url: str,
     except Exception as e:
         log.warn(f"Device registration error: {e}")
         return False
+
+
+def update_registration_user(user_id: str):
+    """Store the user_id in the registration file after successful login."""
+    data = _load_json(_REG_FILE) or {}
+    data["user_id"] = user_id
+    _save_json(_REG_FILE, data)
 
 
 # ── Helpers ───────────────────────────────────────────────────
