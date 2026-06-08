@@ -152,7 +152,8 @@ class ProfileDialog(QDialog):
     def _build_ui(self):
         from src.security.mfa import load_credentials, Session, keypair_exists
         from src.security.pro_auth import (
-            get_cached_tier, get_cached_plan, token_expiry_info, token_email, is_pro
+            get_cached_tier, get_cached_plan, token_expiry_info,
+            token_email, is_pro, get_sub_expiry,
         )
         from src.security.device_auth import get_device_id, get_device_name, get_os, is_registered
         from src.security.runtime_config import website_url
@@ -165,7 +166,8 @@ class ProfileDialog(QDialog):
 
         tier           = get_cached_tier()
         plan           = get_cached_plan()
-        valid, expiry  = token_expiry_info()
+        valid, expiry  = token_expiry_info()   # 7-day offline token window
+        sub_exp        = get_sub_expiry()       # actual subscription end date
         web_email      = token_email() or "Not linked"
         device_id      = get_device_id()
         device_name    = get_device_name()
@@ -272,15 +274,25 @@ class ProfileDialog(QDialog):
         wl.addLayout(_row_kv("Email",       web_email))
         wl.addLayout(_row_kv("Plan",        tier_text, tier_color))
 
+        from datetime import datetime, timezone as _tz
+
+        # Show subscription expiry (actual plan end date)
+        if sub_exp:
+            sub_days = (sub_exp - datetime.now(_tz.utc)).days
+            sub_col  = _ACCENT if sub_days > 7 else _GOLD if sub_days > 0 else _DANGER
+            sub_str  = f"{sub_exp.strftime('%d %b %Y')} ({sub_days}d remaining)"
+            wl.addLayout(_row_kv("Subscription ends", sub_str, sub_col))
+        elif tier == "pro":
+            wl.addLayout(_row_kv("Subscription ends", "Unknown — sync in Update mode", _MUTED))
+
+        # Show offline token window (7-day cache)
         if valid and expiry:
-            from datetime import timezone
-            from datetime import datetime
-            days = (expiry - datetime.now(timezone.utc)).days
-            col  = _ACCENT if days > 1 else _GOLD
-            exp_str = f"{expiry.strftime('%d %b %Y')} ({days}d remaining)"
-            wl.addLayout(_row_kv("Expires", exp_str, col))
+            tok_days = (expiry - datetime.now(_tz.utc)).days
+            tok_col  = _ACCENT if tok_days > 1 else _GOLD
+            tok_str  = f"{expiry.strftime('%d %b %Y, %H:%M')} ({tok_days}d)"
+            wl.addLayout(_row_kv("Offline token valid", tok_str, tok_col))
         else:
-            wl.addLayout(_row_kv("Expires", "No active token", _MUTED))
+            wl.addLayout(_row_kv("Offline token", "Not cached — enter Update mode", _MUTED))
 
         wl.addWidget(_divider())
 

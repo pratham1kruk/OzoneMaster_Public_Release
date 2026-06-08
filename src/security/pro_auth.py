@@ -99,11 +99,14 @@ def _needs_refresh(data: dict) -> bool:
 
 
 def _make_token_payload(is_pro: bool, plan: str, offline_token: str,
-                        offline_exp: str, email: str) -> dict:
+                        offline_exp: str, email: str,
+                        sub_expiry: str = "") -> dict:
     """
     Build the token payload to save locally.
     tier is always "pro" or "free" — used by is_pro().
     plan is the actual plan name — used for display.
+    sub_expiry is the subscription end date — used for display only.
+    expires_at is the 7-day offline token window.
     """
     tier = "pro" if is_pro else "free"
     return {
@@ -111,6 +114,7 @@ def _make_token_payload(is_pro: bool, plan: str, offline_token: str,
         "tier":       tier,
         "plan":       plan if plan else tier,
         "expires_at": offline_exp,
+        "sub_expiry": sub_expiry,
         "email":      email,
     }
 
@@ -265,6 +269,7 @@ def login(email: str, password: str, app_version: str = "") -> tuple[bool, str, 
             offline_token = offline_token,
             offline_exp   = offline_exp,
             email         = email_addr,
+            sub_expiry    = user.get("expiry_date", "") or "",
         ))
 
     log.ok(f"Login successful — tier: {tier} ({plan})")
@@ -335,6 +340,7 @@ def verify_license(app_version: str = "") -> tuple[bool, str]:
                 offline_token = offline_token,
                 offline_exp   = offline_exp,
                 email         = session.get("email", "") if session else "",
+                sub_expiry    = result.get("expiry_date", "") or "",
             ))
 
         log.ok(f"License verified — tier: {final_tier} ({plan})")
@@ -360,6 +366,14 @@ def get_cached_tier() -> str:
     if data and _is_valid_token(data):
         return data.get("tier", "free")
     return "free"
+
+
+def get_sub_expiry() -> datetime | None:
+    """Return the actual subscription end date (not the 7-day token window)."""
+    data = _load(_TOKEN_FILE)
+    if not data:
+        return None
+    return _parse_expiry(data.get("sub_expiry", ""))
 
 
 def get_cached_plan() -> str:

@@ -151,6 +151,13 @@ def fetch_latest_release() -> Optional[ReleaseInfo]:
 
         return ReleaseInfo(tag, notes, asset_url, asset_name, checksum)
 
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            # No releases published yet — silent, not an error
+            log.info("Update check: no releases published yet")
+        else:
+            log.warn(f"Update check failed: HTTP {e.code}")
+        return None
     except Exception as e:
         log.warn(f"Update check failed: {e}")
         return None
