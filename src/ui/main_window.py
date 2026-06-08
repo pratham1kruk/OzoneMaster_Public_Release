@@ -47,8 +47,23 @@ class _UpdateModeWorker(QThread):
 
     def run(self):
         from src.update.update_dialog import run_pro_check, run_update_check
+        from src.security.pro_auth import _load_session, _backend_base
         tier = run_pro_check(parent=self.parent_widget)
         run_update_check(parent=self.parent_widget)
+
+        # Sync local optimization history to backend (best-effort)
+        try:
+            from src.core.history_sync import sync_history
+            session = _load_session()
+            if session and session.get("access_token"):
+                sync_history(
+                    access_token = session["access_token"],
+                    backend_url  = _backend_base(),
+                )
+        except Exception as e:
+            from src.core.logger import OzoneLogger
+            OzoneLogger.get().warn(f"History sync skipped: {e}")
+
         self.signals.done.emit(tier)
 
 
@@ -1035,3 +1050,4 @@ class MainWindow(QMainWindow):
 
         self._log.info("OzoneMaster closed")
         event.accept()
+
