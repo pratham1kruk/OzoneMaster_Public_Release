@@ -53,7 +53,7 @@ def _get_unsynced_operations(last_synced_at: str | None) -> list[dict]:
         conn.row_factory = sqlite3.Row
         if last_synced_at:
             rows = conn.execute(
-                """SELECT disk_path, disk_name, disk_ext,
+                """SELECT disk_path, disk_name,
                           size_before_gb, size_after_gb, saved_gb,
                           backend, ok, message, operated_at
                    FROM operations
@@ -64,7 +64,7 @@ def _get_unsynced_operations(last_synced_at: str | None) -> list[dict]:
             ).fetchall()
         else:
             rows = conn.execute(
-                """SELECT disk_path, disk_name, disk_ext,
+                """SELECT disk_path, disk_name,
                           size_before_gb, size_after_gb, saved_gb,
                           backend, ok, message, operated_at
                    FROM operations
@@ -72,7 +72,14 @@ def _get_unsynced_operations(last_synced_at: str | None) -> list[dict]:
                    LIMIT 200"""
             ).fetchall()
         conn.close()
-        return [dict(r) for r in rows]
+        result = []
+        for r in rows:
+            d = dict(r)
+            # derive disk_ext from disk_path since column doesn't exist in older DBs
+            path = d.get("disk_path", "")
+            d["disk_ext"] = path.rsplit(".", 1)[-1].lower() if "." in path else ""
+            result.append(d)
+        return result
     except Exception as e:
         OzoneLogger.get().warn(f"History sync read error: {e}")
         return []
