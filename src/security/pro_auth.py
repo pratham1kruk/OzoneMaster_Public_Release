@@ -176,7 +176,7 @@ def _refresh_access_token() -> str | None:
         return None
 
     log.info("Refreshing access token…")
-    result = _post(_api("/api/auth/refresh"), {
+    result = _post(_api("/api/auth/session"), {
         "refresh_token": session["refresh_token"],
         "device_id":     get_device_id(),
     })
@@ -326,7 +326,7 @@ def verify_license(app_version: str = "") -> tuple[bool, str]:
 
     try:
         req = urllib.request.Request(
-            _api("/api/verify/license"),
+            _api("/api/verify?action=license"),
             data=body_str.encode(),
             headers=headers,
             method="POST",

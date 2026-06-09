@@ -108,7 +108,7 @@ def sync_history(access_token: str, backend_url: str) -> bool:
         "User-Agent":    "OzoneMaster/1",
     }
 
-    url = f"{backend_url.rstrip('/')}/api/history/sync"
+    url = f"{backend_url.rstrip('/')}/api/history"
 
     try:
         req = urllib.request.Request(

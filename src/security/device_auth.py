@@ -235,7 +235,7 @@ def register_device(access_token: str, backend_url: str,
         **sig_headers,
     }
 
-    url = f"{backend_url.rstrip('/')}/api/verify/device"
+    url = f"{backend_url.rstrip('/')}/api/verify?action=device"
     log.info(f"Registering device with backend…")
 
     try:
