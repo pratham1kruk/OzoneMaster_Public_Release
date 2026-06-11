@@ -18,7 +18,8 @@ from PySide6.QtWidgets import (
     QLabel, QFrame, QScrollArea, QSplitter, QApplication, QMessageBox,
     QMenu, QSizePolicy,
 )
-from PySide6.QtGui import QIcon, QFont, QSize, QAction
+from PySide6.QtCore import Qt, QObject, QThread, Signal, QTimer, QSize
+from PySide6.QtGui import QIcon, QFont, QAction
 
 # ─────────────────────────────────────────────────────────
 # Update mode background worker
