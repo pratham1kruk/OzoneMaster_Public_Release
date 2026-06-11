@@ -1,22 +1,3 @@
-"""ui/main_window.py — OzoneMaster QMainWindow."""
-
-from PySide6.QtWidgets import (
-    QMainWindow, QWidget, QSplitter, QToolBar, QStatusBar,
-    QLabel, QMenuBar, QMenu, QMessageBox, QDialog, QVBoxLayout,
-    QHBoxLayout, QPushButton, QScrollArea, QFrame, QApplication,
-)
-from PySide6.QtCore import Qt, QSize, QThread, Signal, QObject, QTimer
-from PySide6.QtGui import QAction
-from pathlib import Path
-
-from src.ui.browser_panel import BrowserPanel
-from src.ui.queue_panel import QueuePanel, DiskStatus
-from src.ui.dialogs import (
-    MFADialog, ModeDialog, SettingsDialog,
-    OptimizeWarningDialog, EnvShutdownDialog, ScheduleDialog,
-    load_settings, _enable_internet_os,
-)
-from src.core.logger import OzoneLogger
 from src.core.scanner import ScannerWorker
 from src.core.optimizer import OptimizerWorker
 from src.core.env_detector import EnvDetectorWorker, running_environments, shutdown_all_running
@@ -52,35 +33,35 @@ class _UpdateModeWorker(QThread):
 
     def run(self):
         from src.update.update_dialog import run_pro_check, run_update_check
-        from src.security.pro_auth import _load_session, _backend_base
+        from src.security.pro_auth import _get_valid_access_token, _backend_base
+        from src.core.logger import OzoneLogger
+        log = OzoneLogger.get()
+
         tier = run_pro_check(parent=self.parent_widget)
         run_update_check(parent=self.parent_widget)
+
+        # Get a valid (auto-refreshed) access token for syncs
+        access_token = _get_valid_access_token()
+        backend_url  = _backend_base()
+
+        if not access_token:
+            log.warn("No valid access token — skipping history and schedule sync")
+            self.signals.done.emit(tier)
+            return
 
         # Sync local optimization history to backend (best-effort)
         try:
             from src.core.history_sync import sync_history
-            session = _load_session()
-            if session and session.get("access_token"):
-                sync_history(
-                    access_token = session["access_token"],
-                    backend_url  = _backend_base(),
-                )
+            sync_history(access_token=access_token, backend_url=backend_url)
         except Exception as e:
-            from src.core.logger import OzoneLogger
-            OzoneLogger.get().warn(f"History sync skipped: {e}")
+            log.warn(f"History sync skipped: {e}")
 
         # Sync schedule to backend (best-effort)
         try:
             from src.core.schedule_sync import sync_schedule
-            session = _load_session()
-            if session and session.get("access_token"):
-                sync_schedule(
-                    access_token = session["access_token"],
-                    backend_url  = _backend_base(),
-                )
+            sync_schedule(access_token=access_token, backend_url=backend_url)
         except Exception as e:
-            from src.core.logger import OzoneLogger
-            OzoneLogger.get().warn(f"Schedule sync skipped: {e}")
+            log.warn(f"Schedule sync skipped: {e}")
 
         self.signals.done.emit(tier)
 
@@ -984,6 +965,12 @@ class MainWindow(QMainWindow):
             )
             self._log.ok(f"Tier updated: {tier.upper()}")
 
+        # Restart scheduler if not running (e.g. first Update mode entry after login)
+        if self._scheduler is None:
+            self._start_scheduler()
+        elif not self._scheduler._timer.isActive():
+            self._scheduler.start()
+
     def _health_check(self):
         from src.ui.health_dialog import DiskHealthDialog
         queued = [e.path for e in self.queue._entries]
@@ -1225,4 +1212,3 @@ class MainWindow(QMainWindow):
 
         self._log.info("OzoneMaster closed")
         event.accept()
-
