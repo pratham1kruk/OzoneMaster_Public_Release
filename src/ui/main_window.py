@@ -12,6 +12,13 @@ from src.ui.tray import TrayIcon
 from src.ui.background_dialog import BackgroundRunDialog
 from src.ui.schedule_warn_dialog import ScheduleWarnDialog
 from src.ui.missed_run_dialog import MissedRunDialog
+from PySide6.QtCore import Qt, QObject, QThread, Signal, QTimer
+from PySide6.QtWidgets import (
+    QMainWindow, QWidget, QDialog, QVBoxLayout, QHBoxLayout,
+    QLabel, QFrame, QScrollArea, QSplitter, QApplication, QMessageBox,
+    QAction, QMenu, QSizePolicy,
+)
+from PySide6.QtGui import QIcon, QFont, QSize
 
 # ─────────────────────────────────────────────────────────
 # Update mode background worker
