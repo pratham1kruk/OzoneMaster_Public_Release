@@ -596,8 +596,8 @@ class MainWindow(QMainWindow):
         mb.addMenu(about)
 
         triggers = QMenu("Triggers", self)
-        triggers.addAction("Scheduled scans & optimization", self._show_schedule)
-        triggers.addAction("Schedule reminders", self._show_schedule)
+        triggers.addAction("Auto scan / optimize", self._show_schedule)
+        triggers.addAction("Schedule reminder", self._show_reminder)
         mb.addMenu(triggers)
 
         settings = QMenu("Settings", self)
@@ -898,6 +898,10 @@ class MainWindow(QMainWindow):
 
     def _show_schedule(self):
         ScheduleDialog(parent=self).exec()
+
+    def _show_reminder(self):
+        from src.ui.reminder_dialog import ReminderDialog
+        ReminderDialog(parent=self).exec()
 
     def _switch_mode(self):
         # Show spinner immediately before the (potentially blocking) mode dialog

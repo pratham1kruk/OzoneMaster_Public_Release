@@ -153,12 +153,12 @@ class QueuePanel(QWidget):
         hh = self.table.horizontalHeader()
         hh.setSectionResizeMode(COL_CHK,     QHeaderView.ResizeMode.Fixed)
         hh.setSectionResizeMode(COL_NAME,    QHeaderView.ResizeMode.Stretch)
-        hh.setSectionResizeMode(COL_TYPE,    QHeaderView.ResizeMode.Fixed)
+        hh.setSectionResizeMode(COL_TYPE,    QHeaderView.ResizeMode.ResizeToContents)
         hh.setSectionResizeMode(COL_USED,    QHeaderView.ResizeMode.Fixed)
         hh.setSectionResizeMode(COL_RECLAIM, QHeaderView.ResizeMode.Fixed)
         hh.setSectionResizeMode(COL_STATUS,  QHeaderView.ResizeMode.Fixed)
         self.table.setColumnWidth(COL_CHK,     40)
-        self.table.setColumnWidth(COL_TYPE,    65)
+        hh.setMinimumSectionSize(80)
         self.table.setColumnWidth(COL_USED,    90)
         self.table.setColumnWidth(COL_RECLAIM, 120)
         self.table.setColumnWidth(COL_STATUS,  100)
@@ -358,9 +358,11 @@ class QueuePanel(QWidget):
         badge  = f"{ext.lstrip('.').upper()}{'  PRO' if tier == 'pro' else ''}"
         t = QLabel(badge)
         t.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        t.setWordWrap(False)
+        t.setMinimumWidth(80)
         t.setStyleSheet(
             f"color:{colour};font-size:10px;font-weight:600;"
-            "padding:2px 4px;background:transparent;"
+            "padding:2px 6px;background:transparent;"
         )
         self.table.setCellWidget(row, COL_TYPE, t)
 
