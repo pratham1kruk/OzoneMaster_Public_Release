@@ -20,7 +20,16 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, QObject, QThread, Signal, QTimer, QSize
 from PySide6.QtGui import QIcon, QFont, QAction
-
+from pathlib import Path
+from src.core.logger import OzoneLogger
+from src.core.scanner import DiskStatus
+from src.ui.browser_panel import BrowserPanel
+from src.ui.queue_panel import QueuePanel
+from src.ui.dialogs import (
+    MFADialog, ModeDialog, SettingsDialog, ScheduleDialog,
+    OptimizeWarningDialog, load_settings,
+)
+from src.security.network import _enable_internet_os
 # ─────────────────────────────────────────────────────────
 # Update mode background worker
 # ─────────────────────────────────────────────────────────
