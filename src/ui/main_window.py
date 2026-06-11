@@ -30,6 +30,7 @@ from src.ui.dialogs import (
     OptimizeWarningDialog, load_settings,
 )
 from src.security.network import _enable_internet_os
+from src.ui.queue_panel import QueuePanel, DiskStatus
 # ─────────────────────────────────────────────────────────
 # Update mode background worker
 # ─────────────────────────────────────────────────────────
