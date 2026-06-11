@@ -32,8 +32,9 @@ def sync_schedule(access_token: str, backend_url: str) -> bool:
         log.info("Schedule sync: no active schedule")
         return True
 
-    device_id = get_device_id()
-    label     = f"Auto {freq.lower()} {"scan+optimize" if sched.get("auto_optimize") else "scan"}"
+    device_id    = get_device_id()
+    task_type    = "scan+optimize" if sched.get("auto_optimize") else "scan"
+    label        = f"Auto {freq.lower()} {task_type}"
 
     body = json.dumps({
         "device_id":     device_id,
