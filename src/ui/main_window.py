@@ -1,35 +1,32 @@
-from src.core.scanner import ScannerWorker
-from src.core.optimizer import OptimizerWorker
-from src.core.env_detector import EnvDetectorWorker, running_environments, shutdown_all_running
-from src.security.admin import (
-    PrivilegeState, apply_mode, require_admin, is_elevated, get_signals,
-)
-from src.security.network import NetworkMonitor
-from src.utils.platform import is_windows, is_linux, is_admin
-from src.version import APP_VERSION
-from src.core.scheduler import Scheduler
-from src.ui.tray import TrayIcon
-from src.ui.background_dialog import BackgroundRunDialog
-from src.ui.schedule_warn_dialog import ScheduleWarnDialog
-from src.ui.missed_run_dialog import MissedRunDialog
-from PySide6.QtCore import Qt, QObject, QThread, Signal, QTimer
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QObject, QThread, Signal, QTimer, QSize
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QDialog, QVBoxLayout, QHBoxLayout,
     QLabel, QFrame, QScrollArea, QSplitter, QApplication, QMessageBox,
     QMenu, QSizePolicy,
 )
-from PySide6.QtCore import Qt, QObject, QThread, Signal, QTimer, QSize
 from PySide6.QtGui import QIcon, QFont, QAction
-from pathlib import Path
+
+from src.version import APP_VERSION
 from src.core.logger import OzoneLogger
+from src.core.scanner import ScannerWorker
+from src.core.optimizer import OptimizerWorker
+from src.core.env_detector import EnvDetectorWorker, running_environments, shutdown_all_running
+from src.core.scheduler import Scheduler
+from src.security.admin import PrivilegeState, apply_mode, require_admin, is_elevated, get_signals
+from src.security.network import NetworkMonitor
+from src.utils.platform import is_windows, is_linux, is_admin
+from src.ui.tray import TrayIcon
 from src.ui.browser_panel import BrowserPanel
-from src.ui.queue_panel import QueuePanel
+from src.ui.queue_panel import QueuePanel, DiskStatus
 from src.ui.dialogs import (
     MFADialog, ModeDialog, SettingsDialog, ScheduleDialog,
-    OptimizeWarningDialog, load_settings,
+    OptimizeWarningDialog, load_settings, _enable_internet_os,
 )
-from src.security.network import _enable_internet_os
-from src.ui.queue_panel import QueuePanel, DiskStatus
+from src.ui.background_dialog import BackgroundRunDialog
+from src.ui.schedule_warn_dialog import ScheduleWarnDialog
+from src.ui.missed_run_dialog import MissedRunDialog
 # ─────────────────────────────────────────────────────────
 # Update mode background worker
 # ─────────────────────────────────────────────────────────
