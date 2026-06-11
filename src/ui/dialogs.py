@@ -78,22 +78,23 @@ def _divider() -> QFrame:
     return f
 
 
-def _btn(text: str, primary: bool = False, danger: bool = False) -> QPushButton:
+def _btn(text: str, primary: bool = False, danger: bool = False, small: bool = False) -> QPushButton:
     b = QPushButton(text)
+    padding = "4px 12px" if small else "7px 20px"
     if primary:
         b.setStyleSheet(
-            "background:#1a3060;color:#7ab4f8;border:1px solid #2a5090;"
-            "border-radius:5px;padding:7px 20px;font-size:12px;"
+            f"background:#1a3060;color:#7ab4f8;border:1px solid #2a5090;"
+            f"border-radius:5px;padding:{padding};font-size:12px;"
         )
     elif danger:
         b.setStyleSheet(
-            "background:#3a1010;color:#f07070;border:1px solid #6a2020;"
-            "border-radius:5px;padding:7px 20px;font-size:12px;"
+            f"background:#3a1010;color:#f07070;border:1px solid #6a2020;"
+            f"border-radius:5px;padding:{padding};font-size:12px;"
         )
     else:
         b.setStyleSheet(
-            "background:#222230;color:#c8c8c4;border:1px solid #2e2e3e;"
-            "border-radius:5px;padding:7px 20px;font-size:12px;"
+            f"background:#222230;color:#c8c8c4;border:1px solid #2e2e3e;"
+            f"border-radius:5px;padding:{padding};font-size:12px;"
         )
     return b
 
@@ -905,16 +906,24 @@ class EnvShutdownDialog(QDialog):
 
 class ScheduleDialog(QDialog):
     """
-    Schedule dialog — persists frequency, time, date, and options to
-    ~/.ozonemaster/settings.json.  Uses pathlib.Path throughout so it
-    works identically on Windows and Linux/WSL.
+    Schedule dialog — persists frequency, time, disk paths, and options
+    to ~/.ozonemaster/settings.json.
+
+    New fields vs original:
+      - disk_paths:   list of disk paths to scan/optimize
+      - auto_scan:    run scan automatically (default True)
+      - warn_minutes: how many minutes before to show warning (default 5)
+      - background_running: toggle background mode
     """
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Scheduled triggers")
-        self.setMinimumWidth(420)
-        from PySide6.QtWidgets import QDateEdit, QTimeEdit
+        self.setMinimumWidth(480)
+        from PySide6.QtWidgets import (
+            QDateEdit, QTimeEdit, QSpinBox, QListWidget,
+            QFileDialog, QAbstractItemView,
+        )
         from PySide6.QtCore import QDate, QTime
 
         cfg   = load_settings()
@@ -926,7 +935,7 @@ class ScheduleDialog(QDialog):
         root.addWidget(_h("⏱  Scheduled triggers"))
         root.addWidget(_divider())
 
-        # Frequency
+        # ── Frequency ─────────────────────────────────────────
         root.addWidget(_body("How often should OzoneMaster auto-scan?"))
         freq_row = QHBoxLayout()
         freq_lbl = QLabel("Frequency:")
@@ -944,7 +953,7 @@ class ScheduleDialog(QDialog):
         freq_row.addStretch()
         root.addLayout(freq_row)
 
-        # Time
+        # ── Time ──────────────────────────────────────────────
         time_row = QHBoxLayout()
         time_lbl = QLabel("Run at time:")
         time_lbl.setStyleSheet("font-size:12px;color:#c0c0bc;")
@@ -957,7 +966,7 @@ class ScheduleDialog(QDialog):
         time_row.addStretch()
         root.addLayout(time_row)
 
-        # Custom date (visible only when "Custom date" selected)
+        # ── Custom date ───────────────────────────────────────
         self._date_widget = QWidget()
         dl = QHBoxLayout(self._date_widget)
         dl.setContentsMargins(0, 0, 0, 0)
@@ -984,17 +993,71 @@ class ScheduleDialog(QDialog):
 
         root.addWidget(_divider())
 
-        # Options
+        # ── Disk paths ────────────────────────────────────────
+        root.addWidget(_body("Disks to scan/optimize on schedule:"))
+        self._disk_list = QListWidget()
+        self._disk_list.setFixedHeight(90)
+        self._disk_list.setSelectionMode(
+            QAbstractItemView.SelectionMode.ExtendedSelection
+        )
+        self._disk_list.setStyleSheet(
+            "QListWidget{background:#111114;border:1px solid #2e2e3e;"
+            "border-radius:4px;font-size:11px;color:#c0c0bc;}"
+        )
+        for p in sched.get("disk_paths", []):
+            self._disk_list.addItem(p)
+        root.addWidget(self._disk_list)
+
+        disk_btn_row = QHBoxLayout()
+        btn_add_disk = _btn("+ Add disk", small=True)
+        btn_add_disk.clicked.connect(self._add_disk)
+        btn_rem_disk = _btn("− Remove selected", small=True)
+        btn_rem_disk.clicked.connect(self._remove_disk)
+        disk_btn_row.addWidget(btn_add_disk)
+        disk_btn_row.addWidget(btn_rem_disk)
+        disk_btn_row.addStretch()
+        root.addLayout(disk_btn_row)
+
+        root.addWidget(_divider())
+
+        # ── Options ───────────────────────────────────────────
+        self._chk_auto_scan = QCheckBox("Auto-scan on schedule")
+        self._chk_auto_scan.setChecked(sched.get("auto_scan", True))
         self._chk_auto = QCheckBox("Auto-optimize after scheduled scan")
         self._chk_auto.setChecked(sched.get("auto_optimize", False))
-        self._chk_remind = QCheckBox(
-            "Show reminder notification before running"
-        )
+        self._chk_remind = QCheckBox("Show warning notification before running")
         self._chk_remind.setChecked(sched.get("reminder", True))
+        root.addWidget(self._chk_auto_scan)
         root.addWidget(self._chk_auto)
         root.addWidget(self._chk_remind)
 
-        # Next run display
+        # ── Warn minutes ──────────────────────────────────────
+        warn_row = QHBoxLayout()
+        warn_lbl = QLabel("Warn me:")
+        warn_lbl.setStyleSheet("font-size:12px;color:#c0c0bc;")
+        self._warn_spin = QSpinBox()
+        self._warn_spin.setRange(1, 60)
+        self._warn_spin.setValue(sched.get("warn_minutes", 5))
+        self._warn_spin.setSuffix(" minutes before run")
+        warn_row.addWidget(warn_lbl)
+        warn_row.addWidget(self._warn_spin)
+        warn_row.addStretch()
+        root.addLayout(warn_row)
+
+        # ── Background running ────────────────────────────────
+        root.addWidget(_divider())
+        self._chk_bg = QCheckBox(
+            "Run OzoneMaster in background (minimize to tray when closed)"
+        )
+        self._chk_bg.setChecked(cfg.get("background_running", False))
+        self._chk_bg.setStyleSheet("font-size:12px;color:#7ab4f8;")
+        root.addWidget(self._chk_bg)
+        root.addWidget(_body(
+            "Background mode keeps OzoneMaster active so scheduled tasks run on time.\n"
+            "Disabling this means missed tasks are detected on next launch."
+        ))
+
+        # ── Next run preview ──────────────────────────────────
         self._next_lbl = QLabel("")
         self._next_lbl.setStyleSheet("font-size:11px;color:#1D9E75;")
         root.addWidget(self._next_lbl)
@@ -1007,11 +1070,24 @@ class ScheduleDialog(QDialog):
         row.addStretch()
         bc = _btn("Cancel")
         bc.clicked.connect(self.reject)
-        row.addWidget(bc)
         bs = _btn("Save", primary=True)
         bs.clicked.connect(self._save)
+        row.addWidget(bc)
         row.addWidget(bs)
         root.addLayout(row)
+
+    def _add_disk(self):
+        from PySide6.QtWidgets import QFileDialog
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Select virtual disk",
+            "", "Virtual Disks (*.vhd *.vhdx *.vmdk *.vdi *.qcow2);;All files (*)"
+        )
+        if path:
+            self._disk_list.addItem(path)
+
+    def _remove_disk(self):
+        for item in self._disk_list.selectedItems():
+            self._disk_list.takeItem(self._disk_list.row(item))
 
     def _update_next_run(self):
         from PySide6.QtCore import QDate
@@ -1035,16 +1111,41 @@ class ScheduleDialog(QDialog):
         self._next_lbl.setStyleSheet("font-size:11px;color:#1D9E75;")
 
     def _save(self):
+        from src.core.logger import OzoneLogger
         cfg = load_settings()
+
+        # Collect disk paths
+        disk_paths = [
+            self._disk_list.item(i).text()
+            for i in range(self._disk_list.count())
+        ]
+
+        # Compute next_run_at
+        from src.core.scheduler import _compute_next_run
+        from datetime import timezone
+        sched_data = {
+            "frequency":   self._freq.currentText(),
+            "time":        self._time_edit.time().toString("HH:mm"),
+            "custom_date": self._date_edit.date().toString("dd/MM/yyyy"),
+        }
+        next_dt = _compute_next_run(sched_data)
+
         cfg["schedule"] = {
             "frequency":     self._freq.currentText(),
             "time":          self._time_edit.time().toString("HH:mm"),
             "custom_date":   self._date_edit.date().toString("dd/MM/yyyy"),
+            "auto_scan":     self._chk_auto_scan.isChecked(),
             "auto_optimize": self._chk_auto.isChecked(),
             "reminder":      self._chk_remind.isChecked(),
+            "warn_minutes":  self._warn_spin.value(),
+            "disk_paths":    disk_paths,
+            "next_run_at":   next_dt.isoformat() if next_dt else None,
+            "last_run_at":   cfg.get("schedule", {}).get("last_run_at"),
+            "last_run_ok":   cfg.get("schedule", {}).get("last_run_ok"),
         }
+        cfg["background_running"] = self._chk_bg.isChecked()
         save_settings(cfg)
-        from src.core.logger import OzoneLogger
+
         OzoneLogger.get().ok(
             f"Schedule saved: {cfg['schedule']['frequency']} "
             f"at {cfg['schedule']['time']}"

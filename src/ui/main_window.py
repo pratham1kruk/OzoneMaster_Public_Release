@@ -26,6 +26,11 @@ from src.security.admin import (
 from src.security.network import NetworkMonitor
 from src.utils.platform import is_windows, is_linux, is_admin
 from src.version import APP_VERSION
+from src.core.scheduler import Scheduler
+from src.ui.tray import TrayIcon
+from src.ui.background_dialog import BackgroundRunDialog
+from src.ui.schedule_warn_dialog import ScheduleWarnDialog
+from src.ui.missed_run_dialog import MissedRunDialog
 
 # ─────────────────────────────────────────────────────────
 # Update mode background worker
@@ -63,6 +68,19 @@ class _UpdateModeWorker(QThread):
         except Exception as e:
             from src.core.logger import OzoneLogger
             OzoneLogger.get().warn(f"History sync skipped: {e}")
+
+        # Sync schedule to backend (best-effort)
+        try:
+            from src.core.schedule_sync import sync_schedule
+            session = _load_session()
+            if session and session.get("access_token"):
+                sync_schedule(
+                    access_token = session["access_token"],
+                    backend_url  = _backend_base(),
+                )
+        except Exception as e:
+            from src.core.logger import OzoneLogger
+            OzoneLogger.get().warn(f"Schedule sync skipped: {e}")
 
         self.signals.done.emit(tier)
 
@@ -413,6 +431,10 @@ class MainWindow(QMainWindow):
         self._update_worker: "_UpdateModeWorker | None" = None
         self._loading_overlay: "_LoadingOverlay | None" = None
         self._auto_updating: bool = False
+        # Scheduler + tray
+        self._scheduler: Scheduler | None = None
+        self._tray:      TrayIcon  | None = None
+        self._minimized_to_tray: bool = False
         self.setWindowTitle(f"OzoneMaster v{APP_VERSION}")
         self.setMinimumSize(920, 640)
         self.resize(1120, 720)
@@ -453,6 +475,8 @@ class MainWindow(QMainWindow):
         # Both login and mode selection are done — now dismiss the splash
         if hasattr(self, "_splash"):
             self._splash.dismiss()
+        # Start scheduler after login + mode select
+        self._start_scheduler()
 
     def _run_login_positioned(self) -> bool:
         from src.security.mfa import Session, credentials_exist
@@ -1006,8 +1030,125 @@ class MainWindow(QMainWindow):
                 f"{'Pro' if self._is_pro else 'Free'}  "
             )
 
+    # ─────────────────────────────────────────────────────────
+    # Scheduler
+    # ─────────────────────────────────────────────────────────
+
+    def _start_scheduler(self):
+        """Start scheduler and check for missed runs."""
+        cfg = load_settings()
+        sched = cfg.get("schedule", {})
+        if sched.get("frequency", "Disabled") == "Disabled":
+            return
+
+        self._scheduler = Scheduler(self)
+        self._scheduler.signals.warn_firing.connect(self._on_schedule_warn)
+        self._scheduler.signals.run_starting.connect(self._on_schedule_starting)
+        self._scheduler.signals.run_finished.connect(self._on_schedule_finished)
+        self._scheduler.signals.missed_run.connect(self._on_missed_run)
+        self._scheduler.start()
+
+        # Check for missed runs immediately
+        self._scheduler.check_missed_on_startup()
+
+        # Setup tray if background running enabled
+        if cfg.get("background_running", False):
+            self._setup_tray()
+
+    def _setup_tray(self):
+        """Initialize system tray icon."""
+        if self._tray is None:
+            self._tray = TrayIcon(self, self)
+            self._tray.show_window.connect(self._restore_from_tray)
+            self._tray.quit_requested.connect(self._quit_app)
+            self._tray.show()
+            self._log.info("System tray active")
+
+    def _restore_from_tray(self):
+        self._minimized_to_tray = False
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def _on_schedule_warn(self, seconds: int, label: str):
+        """Called by scheduler when a run is approaching — show warning dialog."""
+        # Show tray notification if minimized
+        if self._tray and self._minimized_to_tray:
+            self._tray.show_message(
+                "OzoneMaster — Scheduled task",
+                f"{label} will run in {seconds // 60} min. "
+                "Internet will be disabled. Save your work.",
+            )
+
+        # Show warning dialog
+        dlg = ScheduleWarnDialog(
+            seconds_remaining = seconds,
+            label             = label,
+            on_run_now        = self._scheduler.run_now,
+            on_skip           = self._scheduler.skip_today,
+            on_snooze         = self._scheduler.snooze,
+            parent            = self,
+        )
+        # Restore window if in tray so user can see the dialog
+        if self._minimized_to_tray:
+            self._restore_from_tray()
+        dlg.show()
+
+    def _on_schedule_starting(self, label: str):
+        self._log.warn(f"Scheduled {label} starting…")
+        # Disable manual scan/optimize during scheduled run
+        self.act_scan.setEnabled(False)
+        self.act_optimize.setEnabled(False)
+        self.lbl_update_status.setText(f"  ⚙ Running scheduled {label}…  ")
+        self.lbl_update_status.setStyleSheet("font-size:10px;color:#E59F00;")
+
+    def _on_schedule_finished(self, ok: bool, message: str):
+        self._log.ok(message) if ok else self._log.warn(message)
+        self._apply_mode_ui()
+        self.lbl_update_status.setText("")
+        if ok and self._tray:
+            self._tray.show_message("OzoneMaster", message)
+
+    def _on_missed_run(self, missed_at: str):
+        """Called when a scheduled run was missed — show recovery dialog."""
+        cfg   = load_settings()
+        sched = cfg.get("schedule", {})
+        label = "Scan"
+        if sched.get("auto_optimize"): label = "Scan + Optimize"
+
+        def do_run():
+            if self._scheduler:
+                self._scheduler.run_now()
+
+        def do_reschedule(new_iso: str):
+            c = load_settings()
+            c["schedule"]["next_run_at"] = new_iso
+            from src.ui.dialogs import save_settings
+            save_settings(c)
+            self._log.info(f"Schedule rescheduled to {new_iso}")
+
+        def do_skip():
+            if self._scheduler:
+                self._scheduler.skip_today()
+
+        dlg = MissedRunDialog(
+            missed_at     = missed_at,
+            label         = label,
+            on_run_now    = do_run,
+            on_reschedule = do_reschedule,
+            on_skip       = do_skip,
+            parent        = self,
+        )
+        dlg.exec()
+
+    def _quit_app(self):
+        """Force quit regardless of background mode."""
+        self._minimized_to_tray = False
+        self.close()
+
     def closeEvent(self, event):
         if hasattr(self, "_opt_worker") and self._opt_worker.isRunning():
+            from PySide6.QtWidgets import QMessageBox
             QMessageBox.warning(
                 self, "Optimization in progress",
                 "Optimization is running. Closing now may corrupt disk files.\n"
@@ -1016,6 +1157,32 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
 
+        cfg = load_settings()
+
+        # ── Background mode: minimize to tray ────────────────
+        if cfg.get("background_running", False) and not self._minimized_to_tray:
+            has_schedule = cfg.get("schedule", {}).get("frequency", "Disabled") != "Disabled"
+            if has_schedule:
+                # First time: ask if not already asked
+                if not cfg.get("background_running_asked", False):
+                    dlg = BackgroundRunDialog(self)
+                    dlg.exec()
+                    cfg = load_settings()  # reload after dialog saves
+
+                if cfg.get("background_running", False):
+                    self._setup_tray()
+                    self.hide()
+                    self._minimized_to_tray = True
+                    if self._tray:
+                        self._tray.show_message(
+                            "OzoneMaster",
+                            "Running in background. Scheduled tasks will fire at the set time.",
+                        )
+                    event.ignore()
+                    return
+
+        # ── Normal close ──────────────────────────────────────
+        from PySide6.QtWidgets import QMessageBox
         reply = QMessageBox.question(
             self, "Close OzoneMaster",
             "Close the app?\n\nInternet access will be restored and admin revoked.",
@@ -1026,7 +1193,15 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
 
-        # Stop background update worker if still running
+        # Stop scheduler
+        if self._scheduler:
+            self._scheduler.stop()
+
+        # Hide tray
+        if self._tray:
+            self._tray.hide()
+
+        # Stop background update worker
         if self._update_worker and self._update_worker.isRunning():
             self._update_worker.quit()
             self._update_worker.wait(2000)
