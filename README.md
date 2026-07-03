@@ -1,12 +1,26 @@
 <div align="center">
 
-<img src="assets/ozonemaster_icon.svg" alt="OzoneMaster" width="120" />
+<img src="assets/ozonemaster_icon.svg" alt="OzoneMaster" width="90" />
 
-# OzoneMaster
+### OzoneMaster
 
-**Optimization Zone Master**
+![Now with auto-updates via GitHub Releases](https://img.shields.io/badge/⚡_NOW_WITH-Auto--updates_via_GitHub_Releases-0f2e22?labelColor=0a1f18&color=0a1f18&style=flat-square)
 
-Cross-platform virtual disk optimizer for Windows and Linux.
+# Reclaim wasted space from virtual disks
+
+OzoneMaster compacts VHD, VHDX, VMDK, VDI, and QCOW2 files — freeing real gigabytes your VM forgot to return.
+Works with WSL, Docker, VMware, VirtualBox, and Hyper‑V.
+
+[![Download free](https://img.shields.io/badge/⬇_Download_free-1a9c6d?style=for-the-badge)](https://github.com/pratham1kruk/OzoneMaster_Public_Release/releases/latest)
+[![View pricing](https://img.shields.io/badge/View_pricing_→-1c1c28?style=for-the-badge)](https://ozonemaster.in/pricing)
+
+<br>
+
+| **Free** | **Pro** | **7‑day** |
+|:---:|:---:|:---:|
+| VHD / VHDX | VMDK / VDI / QCOW2 | Offline token |
+
+<br>
 
 [![Visit ozonemaster.in](https://img.shields.io/badge/🌐_Visit-ozonemaster.in-2f81f7?style=for-the-badge)](https://ozonemaster.in)
 
@@ -28,14 +42,14 @@ It's a native desktop app for Windows and Linux, distributed as a signed Windows
 
 ## Features
 
-- **Automatic environment detection** — finds WSL, Docker, VMware, VirtualBox, and Hyper-V instances that are holding a disk open, and safely shuts them down before optimization with explicit user confirmation.
-- **Multiple optimization engines** — `diskpart`/Hyper-V compact on Windows, `qemu-img` on Linux, selected automatically per format and platform.
-- **Optimization history** — every run is logged to a local SQLite database so you can track space reclaimed over time.
-- **Local MFA login** — username/password (bcrypt-hashed) plus TOTP two-factor authentication (compatible with Google Authenticator, Authy, etc.), with an optional RSA-4096 encryption layer on stored secrets. Nothing is ever written to disk in plaintext.
-- **Scheduling & triggers** — queue disks for automatic optimization on a recurring schedule.
-- **Main / Update modes** — the app runs with internet access blocked by default (Main mode); an explicit Update mode enables network access only for license verification and auto-updates.
-- **Auto-updates** — checks GitHub Releases for new versions and updates in place, without touching user data.
-- **User data preserved** — all installs and updates leave `~/.ozonemaster/` (or `%APPDATA%\OzoneMaster`) untouched.
+- **One-click disk optimization** — scans your machine for virtual disks and reclaims space that's been silently wasted, without touching your data.
+- **Smart environment detection** — automatically finds active WSL, Docker, VMware, VirtualBox, and Hyper-V sessions holding a disk open, and safely closes them before optimizing, with your confirmation at every step.
+- **Scheduled optimization & reminders** — set up recurring optimization runs on a daily, weekly, or monthly cadence, or configure reminder-only notifications so you never forget to run a manual pass. Missed runs are detected and flagged the next time the app opens.
+- **Optimization history** — a running record of every optimization, so you can see space reclaimed over time.
+- **Two-layer account security** — sign in with a password plus a TOTP authenticator code (scan a QR code once with Google Authenticator, Authy, or any compatible app), so your license and account can't be accessed with a password alone.
+- **Linked to your OzoneMaster account** — each install securely registers itself to your ozonemaster.in account, so your Pro license, plan, and device are always kept in sync.
+- **Privacy-first networking** — the app runs offline by default; it only connects out briefly to confirm your license and check for updates, never to transmit your files or disk contents.
+- **Seamless auto-updates** — new versions are delivered automatically, with your settings and history always preserved.
 
 ## Supported formats
 
@@ -49,14 +63,32 @@ It's a native desktop app for Windows and Linux, distributed as a signed Windows
 | `.vdi`   |   | ✓ |
 | `.qcow2` |   | ✓ |
 
-Pro tier unlocks the additional formats and requires an active subscription, verified against the OzoneMaster license API.
+Pro tier unlocks the additional formats and requires an active subscription, verified through your linked OzoneMaster account.
+
+## Pricing
+
+Free forever for VHD/VHDX. Upgrade to Pro for VMware, VirtualBox, and QEMU/KVM support.
+
+| | Free | Pro Monthly | Pro Quarterly 🏆 Best value | Pro Yearly |
+|---|:---:|:---:|:---:|:---:|
+| **Price** | ₹0 forever | ₹57 / month | ₹159 / 3 months | ₹650 / year |
+| .vhd / .vhdx optimization | ✓ | ✓ | ✓ | ✓ |
+| WSL & Docker disk detection | ✓ | ✓ | ✓ | ✓ |
+| Password + authenticator (2FA) login | ✓ | ✓ | ✓ | ✓ |
+| Optimization history | ✓ | ✓ | ✓ | ✓ |
+| Auto-updater | ✓ | ✓ | ✓ | ✓ |
+| .vmdk / .vdi / .qcow2 optimization | – | ✓ | ✓ | ✓ |
+| 7-day signed offline token | – | ✓ | ✓ | ✓ |
+| Priority support | – | ✓ | ✓ | ✓ |
+
+See [ozonemaster.in/pricing](https://ozonemaster.in/pricing) for full plan details and to subscribe.
 
 ## Installation
 
 ### Windows
 
-1. Download the latest `OzoneMaster-v<version>-setup.exe` from [Releases](https://github.com/pratham1kruk/OzoneMaster_Public_Release/releases/latest).
-2. Run the installer (requires administrator privileges — needed for `diskpart` and Hyper-V compact operations).
+1. Download the latest setup file from [Releases](https://github.com/pratham1kruk/OzoneMaster_Public_Release/releases/latest).
+2. Run the installer. OzoneMaster requests administrator privileges — scanning and optimizing virtual disks requires elevated access on Windows.
 3. Launch OzoneMaster from the Start Menu or desktop shortcut.
 
 Each release is published with its SHA-256 checksum for verification.
@@ -69,12 +101,14 @@ Each release is published with its SHA-256 checksum for verification.
    sudo dpkg -i ozonemaster_<version>_amd64.deb
    ```
    or extract the tarball and run the included install script.
-3. Launch OzoneMaster from your application menu, or run `ozonemaster` from a terminal (elevation via `sudo` is requested automatically when needed).
+3. Launch OzoneMaster. You'll be prompted for `sudo` access — scanning and optimizing virtual disks requires elevated privileges on Linux as well.
 
 ## Security & privacy
 
-- Local credentials and keys are stored only on your own machine, never transmitted, and never written in plaintext.
-- Network access is disabled by default; it's only enabled briefly to check your license and for updates.
+- **Two-layer sign-in** — your OzoneMaster account is protected by a password plus a time-based authenticator code, set up once by scanning a QR code with your preferred authenticator app.
+- **Local-first by design** — your credentials and license data stay on your own machine and are never transmitted or stored in plaintext.
+- **Minimal networking** — the app runs offline by default (Main mode) and only connects briefly, in Update mode, to confirm your license and check for new versions — never to read or upload your files.
+- **Account-linked licensing** — each installation is securely linked to your ozonemaster.in account, so your Pro plan follows you and can be verified without exposing your data.
 
 ## License
 
